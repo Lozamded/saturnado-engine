@@ -1,0 +1,67 @@
+{
+  "root": {
+    "name": "Player",
+    "type": "CharacterBody2D",
+    "script": "scripts/player.c",
+    "props": {
+      "shape_x": -5,
+      "shape_y": -12,
+      "shape_w": 10,
+      "shape_h": 24,
+      "z_index": 10
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/player.png",
+          "frame_h": 24,
+          "autoplay": "idle",
+          "animations": {
+            "idle": {
+              "first": 0,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "run": {
+              "first": 1,
+              "count": 4,
+              "ticks": 5,
+              "loop": true
+            },
+            "jump": {
+              "first": 5,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            }
+          }
+        }
+      },
+      {
+        "name": "Camera",
+        "type": "Camera2D",
+        "props": {
+          "limit_right": 1024,
+          "smoothing": 3
+        }
+      },
+      {
+        "name": "JumpSound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/jump.wav"
+        }
+      },
+      {
+        "name": "HurtSound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/hurt.wav"
+        }
+      }
+    ]
+  }
+}

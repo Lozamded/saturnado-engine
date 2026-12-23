@@ -1,0 +1,67 @@
+{
+  "root": {
+    "name": "Title",
+    "type": "Node2D",
+    "script": "scripts/title.c",
+    "children": [
+      {
+        "name": "Name",
+        "type": "Label",
+        "props": {
+          "x": 124,
+          "y": 70,
+          "text": "MOON RUN",
+          "color": [
+            31,
+            28,
+            8
+          ]
+        }
+      },
+      {
+        "name": "Runner",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "x": 160,
+          "y": 112,
+          "texture": "assets/player.png",
+          "frame_h": 24,
+          "animations": {
+            "run": {
+              "first": 1,
+              "count": 4,
+              "ticks": 6,
+              "loop": true
+            }
+          },
+          "autoplay": "run"
+        }
+      },
+      {
+        "name": "Press",
+        "type": "Label",
+        "props": {
+          "x": 116,
+          "y": 150,
+          "text": "PRESS START"
+        }
+      },
+      {
+        "name": "Blink",
+        "type": "Timer",
+        "props": {
+          "frames": 30,
+          "autostart": true
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": "Blink",
+      "signal": "timeout",
+      "to": ".",
+      "method": "title_on_blink"
+    }
+  ]
+}

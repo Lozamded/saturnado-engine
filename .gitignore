@@ -1,0 +1,5 @@
+.tools/
+build/
+bios/
+__pycache__/
+/*.png

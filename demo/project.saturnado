@@ -1,0 +1,12 @@
+{
+  "name": "moonrun",
+  "title": "MOON RUN",
+  "main_scene": "scenes/title.scene",
+  "background": [2, 3, 12],
+  "input": {
+    "left": ["LEFT"],
+    "right": ["RIGHT"],
+    "jump": ["A", "B", "C"],
+    "start": ["START"]
+  }
+}

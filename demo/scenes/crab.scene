@@ -1,0 +1,58 @@
+{
+  "root": {
+    "name": "Crab",
+    "type": "CharacterBody2D",
+    "script": "scripts/crab.c",
+    "props": {
+      "shape_x": -7,
+      "shape_y": -8,
+      "shape_w": 14,
+      "shape_h": 16,
+      "layer": 2
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/crab.png",
+          "animations": {
+            "walk": {
+              "first": 0,
+              "count": 2,
+              "ticks": 10,
+              "loop": true
+            }
+          },
+          "autoplay": "walk"
+        }
+      },
+      {
+        "name": "Hitbox",
+        "type": "Area2D",
+        "props": {
+          "shape_x": -6,
+          "shape_y": -4,
+          "shape_w": 12,
+          "shape_h": 12,
+          "layer": 0
+        }
+      },
+      {
+        "name": "Stomp",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/stomp.wav"
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": "Hitbox",
+      "signal": "body_entered",
+      "to": ".",
+      "method": "crab_on_body_entered"
+    }
+  ]
+}

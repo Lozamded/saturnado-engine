@@ -1,0 +1,1083 @@
+/* Saturnado's runtime: the node tree, its frame, and what each type of node does. See saturnado.h. */
+#include "saturnado.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { FLAG_USED = 1, FLAG_FREE_QUEUED = 2 };
+
+typedef struct Connection {
+	Node *source, *target;
+	SignalFn fn;
+	uint8_t signal;
+} Connection;
+
+typedef struct DrawItem {
+	Node *node;
+	int x, y;
+} DrawItem;
+
+typedef struct Box { int x, y, width, height; } Box;
+
+static const Project *_project;
+static Node _nodes[SATURNADO_MAX_NODES];
+static Connection _connections[SATURNADO_MAX_CONNECTIONS];
+static int _connection_count;		/* past the last one used; a freed one has no fn */
+static DrawItem _items[SATURNADO_MAX_NODES];
+static int _item_count;
+static Node *_root;
+static Node *_camera;
+static const PackedScene *_next_scene;
+static bool _free_queued;
+static uint32_t _seed = 0x2F6E2B1;
+
+/* Assets, loaded at their first use and freed at change_scene. One spare entry: C has no arrays of 0. */
+#define TEXTURES_MAX	128
+#define SOUNDS_MAX	32
+static Sprite _sprites[TEXTURES_MAX];
+static bool _sprite_loaded[TEXTURES_MAX];
+static TileMap _maps[GAME_TILE_MAPS_MAX];
+static int _map_resource[GAME_TILE_MAPS_MAX];
+static int _map_count;
+
+void
+saturnado_panic(const char *what, const char *which)
+{
+#ifdef __sh__
+	for (;;) {
+		clearBackground(COLOR_RGB(12, 0, 0));
+		drawText("SATURNADO STOPPED", 8, 8, COLOR_YELLOW);
+		drawText(what, 8, 32, COLOR_WHITE);
+		drawText((which != NULL) ? which : "", 8, 48, COLOR_WHITE);
+		endFrame();
+	}
+#else
+	fprintf(stderr, "saturnado: %s: %s\n", what, (which != NULL) ? which : "");
+	exit(3);
+#endif
+}
+
+/* Assets. */
+
+/* On the PC the trace says which asset each load is, for the preview (saturnado_tools/preview.py). */
+#ifdef __sh__
+#define NOTE(what, index)	((void)0)
+#else
+extern void host_trace(const char *format, ...);
+#define NOTE(what, index)	host_trace("saturnado " what " %d", (index))
+#endif
+
+static const Sprite *
+_texture(int index)
+{
+	if (!_sprite_loaded[index]) {
+		NOTE("texture", index);
+		_sprites[index] = loadSprite(_project->textures[index]);
+		_sprite_loaded[index] = true;
+	}
+	return &_sprites[index];
+}
+
+static const TileMap *
+_tile_map(int resource)
+{
+	for (int i = 0; i < _map_count; i++) {
+		if (_map_resource[i] == resource) {
+			return &_maps[i];
+		}
+	}
+	if (_map_count == GAME_TILE_MAPS_MAX) {
+		saturnado_panic("More than 4 tile maps in a scene", NULL);
+	}
+	NOTE("map", resource);
+	_maps[_map_count] = loadTileMap(_project->tile_maps[resource].asset);
+	_map_resource[_map_count] = resource;
+	return &_maps[_map_count++];
+}
+
+#ifdef SATURNADO_SOUND
+static Sound _sounds[SOUNDS_MAX];
+static bool _sound_loaded[SOUNDS_MAX];
+
+static Sound
+_sound(int index)
+{
+	if (!_sound_loaded[index]) {
+		_sounds[index] = loadSound(_project->sounds[index]);
+		_sound_loaded[index] = true;
+	}
+	return _sounds[index];
+}
+#endif
+
+static void
+_assets_unload(void)
+{
+	for (int i = 0; i < _project->texture_count; i++) {
+		if (_sprite_loaded[i]) {
+			unloadSprite(_sprites[i]);
+			_sprite_loaded[i] = false;
+		}
+	}
+	if (_map_count > 0) {
+		unloadTileMaps();
+		_map_count = 0;
+	}
+#ifdef SATURNADO_SOUND
+	bool any = false;
+
+	for (int i = 0; i < SOUNDS_MAX; i++) {
+		any |= _sound_loaded[i];
+		_sound_loaded[i] = false;
+	}
+	if (any) {
+		unloadSounds();
+	}
+#endif
+}
+
+static void
+_def_load(const NodeDef *def)
+{
+	switch (def->type) {
+	case SPRITE_2D:
+	case ANIMATED_SPRITE_2D:
+		_texture(((const SpriteDef *)def->data)->texture);
+		break;
+	case TILE_MAP: {
+		const TileMapDef * const map = def->data;
+
+		setTileMapFront(*_tile_map(map->resource), map->front);
+		break;
+	}
+#ifdef SATURNADO_SOUND
+	case AUDIO_PLAYER:
+		_sound(((const AudioDef *)def->data)->sound);
+		break;
+#endif
+	default:
+		break;
+	}
+}
+
+void
+preload(const PackedScene *scene)
+{
+	for (int i = 0; i < scene->node_count; i++) {
+		_def_load(&scene->nodes[i]);
+	}
+}
+
+/* The tree. */
+
+Node *
+get_root(void)
+{
+	return _root;
+}
+
+Node *
+get_node(Node *from, const char *path)
+{
+	Node *node = from;
+
+	if (*path == '/') {
+		node = _root;
+		path++;
+	}
+	while ((node != NULL) && (*path != '\0')) {
+		const char * const end = strchr(path, '/');
+		const size_t length = (end != NULL) ? (size_t)(end - path) : strlen(path);
+
+		if ((length == 2) && (path[0] == '.') && (path[1] == '.')) {
+			node = node->parent;
+		} else if (!((length == 1) && (path[0] == '.'))) {
+			for (node = node->first_child; node != NULL; node = node->next) {
+				if ((strncmp(node->name, path, length) == 0) && (node->name[length] == '\0')) {
+					break;
+				}
+			}
+		}
+		path += length;
+		if (*path == '/') {
+			path++;
+		}
+	}
+	return node;
+}
+
+fx
+global_x(const Node *node)
+{
+	fx x = 0;
+
+	for (; node != NULL; node = node->parent) {
+		x += node->x;
+	}
+	return x;
+}
+
+fx
+global_y(const Node *node)
+{
+	fx y = 0;
+
+	for (; node != NULL; node = node->parent) {
+		y += node->y;
+	}
+	return y;
+}
+
+static bool
+_dying(const Node *node)
+{
+	for (; node != NULL; node = node->parent) {
+		if (node->flags & FLAG_FREE_QUEUED) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static Node *
+_node_new(const NodeDef *def, Node *parent)
+{
+	static int next;
+	Node *node = NULL;
+
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const candidate = &_nodes[next];
+
+		if (++next == SATURNADO_MAX_NODES) {
+			next = 0;
+		}
+		if (candidate->flags == 0) {
+			node = candidate;
+			break;
+		}
+	}
+	if (node == NULL) {
+		saturnado_panic("Too many nodes (SATURNADO_MAX_NODES)", def->name);
+	}
+
+	memset(node, 0, sizeof(*node));
+	node->flags = FLAG_USED;
+	node->def = def;
+	node->name = def->name;
+	node->type = def->type;
+	node->visible = def->visible;
+	node->z_index = def->z_index;
+	node->x = def->x;
+	node->y = def->y;
+	node->parent = parent;
+	if (parent != NULL) {
+		if (parent->last_child != NULL) {
+			parent->last_child->next = node;
+		} else {
+			parent->first_child = node;
+		}
+		parent->last_child = node;
+	}
+
+	_def_load(def);
+	switch (def->type) {
+	case SPRITE_2D:
+	case ANIMATED_SPRITE_2D: {
+		const SpriteDef * const sprite = def->data;
+
+		node->sprite.frame = sprite->frame;
+		node->sprite.flip_h = sprite->flip_h;
+		node->sprite.animation = sprite->autoplay;
+		if (sprite->autoplay >= 0) {
+			node->sprite.frame = sprite->animations[sprite->autoplay].first;
+		}
+		break;
+	}
+	case CAMERA_2D:
+		if (_camera == NULL) {
+			_camera = node;
+		}
+		break;
+	case LABEL: {
+		const LabelDef * const label = def->data;
+
+		label_set_text(node, "%s", label->text);
+		node->label.color = label->color;
+		break;
+	}
+	case COLOR_RECT: {
+		const RectDef * const rect = def->data;
+
+		node->rect.width = rect->width;
+		node->rect.height = rect->height;
+		node->rect.color = rect->color;
+		break;
+	}
+	case AREA_2D:
+		node->area.monitoring = true;
+		break;
+	case TIMER:
+		if (((const TimerDef *)def->data)->autostart) {
+			timer_start(node, 0);
+		}
+		break;
+	default:
+		break;
+	}
+
+	node->script = def->script;
+	if (node->script != NULL) {
+		const Export *exports = node->script->exports;
+
+		node->state = calloc(1, (node->script->state_size > 0) ? node->script->state_size : 1);
+		if (node->state == NULL) {
+			saturnado_panic("No memory for a script's state", node->script->name);
+		}
+		for (int i = 0; (exports != NULL) && (exports[i].name != NULL); i++) {
+			memcpy((char *)node->state + exports[i].offset, &exports[i].value, 4);
+		}
+		for (int i = 0; i < def->export_count; i++) {
+			memcpy((char *)node->state + exports[def->exports[i].index].offset, &def->exports[i].value, 4);
+		}
+	}
+	return node;
+}
+
+static void
+_ready(Node *node)
+{
+	for (Node *child = node->first_child; child != NULL; child = child->next) {
+		_ready(child);
+	}
+#ifdef SATURNADO_SOUND
+	if ((node->type == AUDIO_PLAYER) && ((const AudioDef *)node->def->data)->autoplay) {
+		audio_play(node);
+	}
+#endif
+	if ((node->script != NULL) && (node->script->ready != NULL)) {
+		node->script->ready(node);
+	}
+}
+
+/* The nodes and connections of a scene, not ready yet. */
+static Node *
+_instantiate(const PackedScene *scene, Node *parent)
+{
+	/* Only used before any script runs, so a spawn from a ready() can't walk over it. */
+	static Node *made[SATURNADO_MAX_NODES];
+
+	if (scene->node_count > SATURNADO_MAX_NODES) {
+		saturnado_panic("A scene larger than SATURNADO_MAX_NODES", scene->nodes[0].name);
+	}
+	for (int i = 0; i < scene->node_count; i++) {
+		const NodeDef * const def = &scene->nodes[i];
+
+		made[i] = _node_new(def, (def->parent < 0) ? parent : made[def->parent]);
+	}
+	for (int i = 0; i < scene->connection_count; i++) {
+		const ConnectionDef * const c = &scene->connections[i];
+
+		signal_connect(made[c->from], c->signal, made[c->to], c->fn);
+	}
+	return made[0];
+}
+
+Node *
+spawn(Node *parent, const PackedScene *scene, fx x, fx y)
+{
+	Node * const node = _instantiate(scene, parent);
+
+	node->x = x;
+	node->y = y;
+	_ready(node);
+	return node;
+}
+
+void
+queue_free(Node *node)
+{
+	node->flags |= FLAG_FREE_QUEUED;
+	_free_queued = true;
+}
+
+void
+change_scene(const PackedScene *scene)
+{
+	_next_scene = scene;
+}
+
+static void
+_mark_dying(Node *node, bool dying)
+{
+	dying |= (node->flags & FLAG_FREE_QUEUED) != 0;
+	if (dying) {
+		node->flags |= FLAG_FREE_QUEUED;
+	}
+	for (Node *child = node->first_child; child != NULL; child = child->next) {
+		_mark_dying(child, dying);
+	}
+}
+
+static void
+_unlink(Node *node)
+{
+	Node * const parent = node->parent;
+	Node *before = NULL;
+
+	if (parent == NULL) {
+		return;
+	}
+	for (Node *child = parent->first_child; child != node; child = child->next) {
+		before = child;
+	}
+	if (before != NULL) {
+		before->next = node->next;
+	} else {
+		parent->first_child = node->next;
+	}
+	if (parent->last_child == node) {
+		parent->last_child = before;
+	}
+}
+
+static void
+_free_flush(void)
+{
+	/* An exit() can queue more, which this same loop then frees. */
+	while (_free_queued) {
+		_free_queued = false;
+		if (_root != NULL) {
+			_mark_dying(_root, false);
+		}
+		for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+			Node * const node = &_nodes[i];
+
+			if ((node->flags & FLAG_FREE_QUEUED) && (node->script != NULL) && (node->script->exit != NULL)) {
+				const Script * const script = node->script;
+
+				node->script = NULL;	/* once */
+				script->exit(node);
+			}
+		}
+	}
+	if (_root != NULL) {
+		_mark_dying(_root, false);
+	}
+
+	/* Nothing may point to them. */
+	for (int i = 0; i < _connection_count; i++) {
+		Connection * const c = &_connections[i];
+
+		if ((c->fn != NULL) && ((c->source->flags | c->target->flags) & FLAG_FREE_QUEUED)) {
+			c->fn = NULL;
+		}
+	}
+	while ((_connection_count > 0) && (_connections[_connection_count - 1].fn == NULL)) {
+		_connection_count--;
+	}
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if ((node->flags != FLAG_USED) || (node->type != AREA_2D)) {
+			continue;
+		}
+		for (int j = 0; j < node->area.count;) {
+			if (node->area.overlaps[j]->flags & FLAG_FREE_QUEUED) {
+				node->area.overlaps[j] = node->area.overlaps[--node->area.count];
+			} else {
+				j++;
+			}
+		}
+	}
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if (!(node->flags & FLAG_FREE_QUEUED)) {
+			continue;
+		}
+		if ((node->parent == NULL) || !(node->parent->flags & FLAG_FREE_QUEUED)) {
+			_unlink(node);
+		}
+	}
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if (node->flags & FLAG_FREE_QUEUED) {
+			if (node == _camera) {
+				_camera = NULL;
+			}
+			if (node == _root) {
+				_root = NULL;
+			}
+			free(node->state);
+			node->state = NULL;
+			node->flags = 0;
+		}
+	}
+}
+
+/* Signals. */
+
+void
+signal_connect(Node *source, int signal, Node *target, SignalFn fn)
+{
+	int i = 0;
+
+	while ((i < _connection_count) && (_connections[i].fn != NULL)) {
+		i++;
+	}
+	if (i == SATURNADO_MAX_CONNECTIONS) {
+		saturnado_panic("Too many connections", source->name);
+	}
+	if (i == _connection_count) {
+		_connection_count++;
+	}
+	_connections[i] = (Connection){ .source = source, .target = target, .fn = fn, .signal = (uint8_t)signal };
+}
+
+void
+signal_emit(Node *source, int signal, Node *other)
+{
+	const int count = _connection_count;	/* not the ones the handlers add */
+
+	for (int i = 0; i < count; i++) {
+		const Connection c = _connections[i];
+
+		if ((c.source == source) && (c.signal == signal) && (c.fn != NULL) && !_dying(c.target)) {
+			c.fn(c.target, other);
+		}
+	}
+}
+
+/* Sprites, timers, labels, sound. */
+
+void
+sprite_play(Node *node, const char *name)
+{
+	const SpriteDef * const def = node->def->data;
+
+	for (int i = 0; i < def->animation_count; i++) {
+		if (strcmp(def->animations[i].name, name) != 0) {
+			continue;
+		}
+		if ((node->sprite.animation != i) || node->sprite.finished) {
+			node->sprite.animation = (int8_t)i;
+			node->sprite.frame = def->animations[i].first;
+			node->sprite.ticks = 0;
+			node->sprite.finished = false;
+		}
+		return;
+	}
+	saturnado_panic("sprite_play: no such animation", name);
+}
+
+void
+sprite_stop(Node *node)
+{
+	node->sprite.animation = -1;
+}
+
+static void
+_sprite_process(Node *node)
+{
+	const SpriteDef * const def = node->def->data;
+
+	if ((node->sprite.animation < 0) || node->sprite.finished) {
+		return;
+	}
+
+	const AnimationDef * const animation = &def->animations[node->sprite.animation];
+
+	if (++node->sprite.ticks < animation->ticks) {
+		return;
+	}
+	node->sprite.ticks = 0;
+	if (node->sprite.frame + 1 < animation->first + animation->count) {
+		node->sprite.frame++;
+	} else if (animation->loop) {
+		node->sprite.frame = animation->first;
+	} else {
+		node->sprite.finished = true;
+		signal_emit(node, SIGNAL_ANIMATION_FINISHED, node);
+	}
+}
+
+void
+timer_start(Node *node, int frames)
+{
+	node->timer.left = (uint16_t)((frames > 0) ? frames : ((const TimerDef *)node->def->data)->frames);
+	node->timer.running = true;
+}
+
+void
+timer_stop(Node *node)
+{
+	node->timer.running = false;
+}
+
+static void
+_timer_process(Node *node)
+{
+	const TimerDef * const def = node->def->data;
+
+	if (!node->timer.running || (--node->timer.left > 0)) {
+		return;
+	}
+	if (def->one_shot) {
+		node->timer.running = false;
+	} else {
+		node->timer.left = def->frames;
+	}
+	signal_emit(node, SIGNAL_TIMEOUT, node);
+}
+
+void
+label_set_text(Node *node, const char *format, ...)
+{
+	va_list args;
+
+	va_start(args, format);
+	vsnprintf(node->label.text, SATURNADO_LABEL_SIZE, format, args);
+	va_end(args);
+}
+
+void
+audio_play(Node *node)
+{
+#ifdef SATURNADO_SOUND
+	const AudioDef * const def = node->def->data;
+
+	playSoundEx(_sound(def->sound), def->volume, 0, def->loop);
+#else
+	(void)node;
+#endif
+}
+
+void
+audio_stop(Node *node)
+{
+#ifdef SATURNADO_SOUND
+	stopSound(_sound(((const AudioDef *)node->def->data)->sound));
+#else
+	(void)node;
+#endif
+}
+
+int
+random_range(int from, int to)
+{
+	_seed ^= _seed << 13;
+	_seed ^= _seed >> 17;
+	_seed ^= _seed << 5;
+	return from + (int)(_seed % (uint32_t)(to - from + 1));
+}
+
+/* Collisions: boxes of whole dots. */
+
+static Box
+_box(const Node *node, fx x, fx y)
+{
+	const ShapeDef * const shape = node->def->data;
+
+	return (Box){ fx_to_int(x) + shape->x, fx_to_int(y) + shape->y, shape->width, shape->height };
+}
+
+static inline bool
+_touch(const Box *a, const Box *b)
+{
+	return (a->x < b->x + b->width) && (b->x < a->x + a->width) &&
+	    (a->y < b->y + b->height) && (b->y < a->y + a->height);
+}
+
+static bool
+_map_blocks(const Node *node, const Box *box)
+{
+	const TileMapDef * const def = node->def->data;
+	const TileMapResource * const map = &_project->tile_maps[def->resource];
+
+	if (map->solid == NULL) {
+		return false;
+	}
+
+	int left = box->x - fx_to_int(global_x(node));
+	int top = box->y - fx_to_int(global_y(node));
+	int right = left + box->width - 1;
+	int bottom = top + box->height - 1;
+
+	/* Constant shifts: the SH-2 calls a routine for the others. */
+	if (map->tile_size == 16) {
+		left >>= 4, top >>= 4, right >>= 4, bottom >>= 4;
+	} else {
+		left >>= 3, top >>= 3, right >>= 3, bottom >>= 3;
+	}
+	if (left < 0) {
+		left = 0;
+	}
+	if (top < 0) {
+		top = 0;
+	}
+	if (right >= map->width) {
+		right = map->width - 1;
+	}
+	if (bottom >= map->height) {
+		bottom = map->height - 1;
+	}
+	for (int row = top; row <= bottom; row++) {
+		const uint8_t * const tiles = &map->solid[row * map->width];
+
+		for (int column = left; column <= right; column++) {
+			if (tiles[column]) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* What can stop a body, gathered once for each move_and_slide. */
+static Node *_blockers[SATURNADO_MAX_NODES];
+static int _blocker_count;
+
+static void
+_blockers_find(const Node *body)
+{
+	const uint8_t mask = ((const ShapeDef *)body->def->data)->mask;
+
+	_blocker_count = 0;
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if (node->flags != FLAG_USED) {
+			continue;
+		}
+		if ((node->type == TILE_MAP) ||
+		    ((node->type == STATIC_BODY_2D) && (((const ShapeDef *)node->def->data)->layer & mask))) {
+			_blockers[_blocker_count++] = node;
+		}
+	}
+}
+
+static bool
+_blocked(const Node *body, fx x, fx y)
+{
+	const Box box = _box(body, x, y);
+
+	for (int i = 0; i < _blocker_count; i++) {
+		const Node * const node = _blockers[i];
+
+		if (node->type == TILE_MAP) {
+			if (_map_blocks(node, &box)) {
+				return true;
+			}
+		} else {
+			const Box other = _box(node, global_x(node), global_y(node));
+
+			if (_touch(&box, &other)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* Moves *position by distance along one axis; true if something stopped it, a whole dot before touching. */
+static bool
+_slide(const Node *body, fx *x, fx *y, fx *position, fx distance)
+{
+	/* No step longer than the smallest tile, so nothing is jumped over. */
+	const fx step_max = FX(8);
+
+	while (distance != 0) {
+		const fx step = (distance > step_max) ? step_max : (distance < -step_max) ? -step_max : distance;
+		const fx start = *position;
+
+		*position = start + step;
+		if (fx_to_int(*position) != fx_to_int(start) && _blocked(body, *x, *y)) {
+			const int from = fx_to_int(start);
+			const int way = (step > 0) ? -1 : 1;
+			int dot = fx_to_int(*position);
+
+			do {
+				dot += way;
+				*position = fx_from_int(dot);
+			} while ((dot != from) && _blocked(body, *x, *y));
+			return true;
+		}
+		distance -= step;
+	}
+	return false;
+}
+
+void
+move_and_slide(Node *body)
+{
+	const fx parent_x = global_x(body->parent);
+	const fx parent_y = global_y(body->parent);
+	fx x = parent_x + body->x;
+	fx y = parent_y + body->y;
+
+	_blockers_find(body);
+
+	body->body.on_wall = _slide(body, &x, &y, &x, body->body.velocity_x);
+	if (body->body.on_wall) {
+		body->body.velocity_x = 0;
+	}
+
+	body->body.on_ceiling = false;
+	body->body.on_floor = false;
+	if (_slide(body, &x, &y, &y, body->body.velocity_y)) {
+		body->body.on_ceiling = body->body.velocity_y < 0;
+		body->body.velocity_y = 0;
+	}
+	/* The dot under it, so that standing still counts: gravity alone takes frames to move a whole dot. */
+	if ((body->body.velocity_y >= 0) && !body->body.on_ceiling && _blocked(body, x, y + FX(1))) {
+		body->body.on_floor = true;
+		body->body.velocity_y = 0;
+		y &= ~0xFFFF;
+	}
+
+	body->x = x - parent_x;
+	body->y = y - parent_y;
+}
+
+static void
+_areas_process(void)
+{
+	static Node *others[SATURNADO_MAX_NODES];
+	static Box boxes[SATURNADO_MAX_NODES];
+	int count = 0;
+
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if ((node->flags == FLAG_USED) && ((node->type == AREA_2D) || (node->type == CHARACTER_BODY_2D))) {
+			boxes[count] = _box(node, global_x(node), global_y(node));
+			others[count++] = node;
+		}
+	}
+	for (int i = 0; i < count; i++) {
+		Node * const area = others[i];
+
+		if ((area->type != AREA_2D) || !area->area.monitoring) {
+			continue;
+		}
+
+		const uint8_t mask = ((const ShapeDef *)area->def->data)->mask;
+
+		for (int j = 0; j < count; j++) {
+			Node * const other = others[j];
+			const bool is_body = other->type == CHARACTER_BODY_2D;
+			int known = 0;
+
+			if ((i == j) || !(((const ShapeDef *)other->def->data)->layer & mask)) {
+				continue;
+			}
+
+			const bool touch = _touch(&boxes[i], &boxes[j]);
+
+			while ((known < area->area.count) && (area->area.overlaps[known] != other)) {
+				known++;
+			}
+			if (touch == (known < area->area.count)) {
+				continue;
+			}
+			if (_dying(area) || _dying(other)) {
+				continue;
+			}
+			if (touch) {
+				if (area->area.count == SATURNADO_MAX_OVERLAPS) {
+					continue;	/* seen once another one leaves */
+				}
+				area->area.overlaps[area->area.count++] = other;
+				signal_emit(area, is_body ? SIGNAL_BODY_ENTERED : SIGNAL_AREA_ENTERED, other);
+			} else {
+				area->area.overlaps[known] = area->area.overlaps[--area->area.count];
+				signal_emit(area, is_body ? SIGNAL_BODY_EXITED : SIGNAL_AREA_EXITED, other);
+			}
+		}
+	}
+}
+
+/* The camera. */
+
+void
+camera_make_current(Node *node)
+{
+	_camera = node;
+}
+
+static int
+_clamp(int value, int low, int high)
+{
+	return (value > high) ? ((high < low) ? low : high) : (value < low) ? low : value;
+}
+
+/* The world's dot at the screen's top left. */
+static void
+_view(int *view_x, int *view_y)
+{
+	*view_x = 0;
+	*view_y = 0;
+	if (_camera == NULL) {
+		return;
+	}
+
+	const CameraDef * const def = _camera->def->data;
+	const fx target_x = global_x(_camera);
+	const fx target_y = global_y(_camera);
+
+	if ((def->smoothing == 0) || !_camera->camera.placed) {
+		_camera->camera.x = target_x;
+		_camera->camera.y = target_y;
+		_camera->camera.placed = true;
+	} else {
+		_camera->camera.x += (target_x - _camera->camera.x) >> def->smoothing;
+		_camera->camera.y += (target_y - _camera->camera.y) >> def->smoothing;
+	}
+	*view_x = _clamp(fx_to_int(_camera->camera.x) - GAME_WIDTH / 2, def->left, def->right - GAME_WIDTH);
+	*view_y = _clamp(fx_to_int(_camera->camera.y) - GAME_HEIGHT / 2, def->top, def->bottom - GAME_HEIGHT);
+}
+
+/* The frame. */
+
+static void
+_process(Node *node)
+{
+	switch (node->type) {
+	case ANIMATED_SPRITE_2D:
+		_sprite_process(node);
+		break;
+	case TIMER:
+		_timer_process(node);
+		break;
+	default:
+		break;
+	}
+	if ((node->script != NULL) && (node->script->process != NULL) && !(node->flags & FLAG_FREE_QUEUED)) {
+		node->script->process(node);
+	}
+	for (Node *child = node->first_child; child != NULL; child = child->next) {
+		if (!(node->flags & FLAG_FREE_QUEUED)) {
+			_process(child);
+		}
+	}
+}
+
+/* x, y: the parent's place. view: what the camera takes off, 0 under a CanvasLayer. */
+static void
+_collect(Node *node, fx x, fx y, int view_x, int view_y)
+{
+	if (!node->visible) {
+		return;
+	}
+	x += node->x;
+	y += node->y;
+
+	switch (node->type) {
+	case CANVAS_LAYER:
+		view_x = 0;
+		view_y = 0;
+		break;
+	case TILE_MAP: {
+		const TileMapDef * const def = node->def->data;
+
+		drawTileMap(*_tile_map(def->resource), fx_to_int(x) - ((view_x * def->parallax_x) >> 8),
+		    fx_to_int(y) - ((view_y * def->parallax_y) >> 8));
+		break;
+	}
+	case SPRITE_2D:
+	case ANIMATED_SPRITE_2D:
+	case LABEL:
+	case COLOR_RECT: {
+		int i = _item_count++;
+
+		/* By z_index, in tree order within one: an insertion, as nearly all of them come in order. */
+		while ((i > 0) && (_items[i - 1].node->z_index > node->z_index)) {
+			_items[i] = _items[i - 1];
+			i--;
+		}
+		_items[i] = (DrawItem){ node, fx_to_int(x) - view_x, fx_to_int(y) - view_y };
+		break;
+	}
+	default:
+		break;
+	}
+	for (Node *child = node->first_child; child != NULL; child = child->next) {
+		_collect(child, x, y, view_x, view_y);
+	}
+}
+
+static void
+_draw(void)
+{
+	int view_x, view_y;
+
+	_view(&view_x, &view_y);
+	_item_count = 0;
+	if (_root != NULL) {
+		_collect(_root, 0, 0, view_x, view_y);
+	}
+	for (int i = 0; i < _item_count; i++) {
+		const Node * const node = _items[i].node;
+		int x = _items[i].x;
+		int y = _items[i].y;
+
+		if (node->type == LABEL) {
+			drawText(node->label.text, x, y, node->label.color);
+		} else if (node->type == COLOR_RECT) {
+			drawRectangle(x, y, node->rect.width, node->rect.height, node->rect.color);
+		} else {
+			const SpriteDef * const def = node->def->data;
+			const Sprite * const sprite = _texture(def->texture);
+
+			if (def->centered) {
+				x -= sprite->width >> 1;
+				y -= sprite->height >> 1;
+			}
+			drawSpriteFrame(*sprite, node->sprite.frame, x, y,
+			    node->sprite.flip_h ? FLIP_HORIZONTAL : FLIP_NONE);
+		}
+	}
+}
+
+void
+saturnado_run(const Project *project)
+{
+	_project = project;
+	initGame();
+	clearBackground(project->background);
+	if ((project->texture_count > TEXTURES_MAX) || (project->sound_count > SOUNDS_MAX)) {
+		saturnado_panic("Too many textures or sounds", NULL);
+	}
+	for (int i = 0; i < project->action_count; i++) {
+		bindAction(i, 1, project->actions[i]);
+	}
+	_next_scene = project->main_scene;
+
+	for (;;) {
+		if (_next_scene != NULL) {
+			const PackedScene * const scene = _next_scene;
+
+			_next_scene = NULL;
+			if (_root != NULL) {
+				queue_free(_root);
+				_free_flush();
+				_assets_unload();
+			}
+			_root = _instantiate(scene, NULL);
+			_ready(_root);
+		}
+		_process(_root);
+		_areas_process();
+		if (_free_queued) {
+			_free_flush();
+			if (_root == NULL && _next_scene == NULL) {
+				saturnado_panic("The scene's root was freed", NULL);
+			}
+		}
+		_draw();
+		endFrame();
+	}
+}

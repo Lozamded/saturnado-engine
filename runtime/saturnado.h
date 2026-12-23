@@ -1,0 +1,223 @@
+/*
+ * Saturnado: a node-tree 2D engine for the Sega Saturn, inspired by Godot, on Janus's libgame2d.
+ *
+ * A game is scenes (trees of nodes, compiled from .scene files to const tables) and scripts (C files whose
+ * functions the engine calls: ready, process). Numbers with a fraction are 16.16 fixed point: the SH-2 has no FPU.
+ */
+#ifndef SATURNADO_H
+#define SATURNADO_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <game2d.h>
+
+/* Limits. All memory but the scripts' state is static. */
+#ifndef SATURNADO_MAX_NODES
+#define SATURNADO_MAX_NODES	256
+#endif
+#ifndef SATURNADO_MAX_CONNECTIONS
+#define SATURNADO_MAX_CONNECTIONS	128
+#endif
+#define SATURNADO_MAX_OVERLAPS	8	/* what one Area2D tracks at once */
+#define SATURNADO_LABEL_SIZE	40	/* a Label's text, its end included */
+
+/* Fixed point, 16.16. FX() is for constants (the compiler folds the double). */
+typedef int32_t fx;
+#define FX(n)			((fx)((n) * 65536.0))
+static inline fx fx_from_int(int n) { return (fx)((uint32_t)n << 16); }
+static inline int fx_to_int(fx v) { return v >> 16; }		/* rounds down */
+static inline fx fx_mul(fx a, fx b) { return (fx)(((int64_t)a * b) >> 16); }
+
+typedef struct Node Node;
+
+/* Signals. A script declares its own with SIGNAL(name); the build numbers it as SIGNAL_NAME in project.h. */
+enum {
+	SIGNAL_BODY_ENTERED,		/* Area2D: other is the CharacterBody2D */
+	SIGNAL_BODY_EXITED,
+	SIGNAL_AREA_ENTERED,		/* Area2D: other is the Area2D */
+	SIGNAL_AREA_EXITED,
+	SIGNAL_TIMEOUT,			/* Timer: other is the timer */
+	SIGNAL_ANIMATION_FINISHED,	/* AnimatedSprite2D: other is the sprite */
+	SIGNAL_USER = 16
+};
+#define SIGNAL(name)		struct saturnado_signal_##name
+
+/* self is the node the signal is connected to, other what the signal is about. */
+typedef void (*SignalFn)(Node *self, Node *other);
+
+/* Scripts. */
+typedef struct Export {
+	const char *name;
+	uint16_t offset;
+	int32_t value;			/* the default */
+} Export;
+
+typedef struct Script {
+	const char *name;
+	uint16_t state_size;
+	void (*ready)(Node *self);	/* once, after the children's */
+	void (*process)(Node *self);	/* every frame, before the children's */
+	void (*exit)(Node *self);	/* as the node is freed */
+	const Export *exports;		/* ends with a NULL name */
+} Script;
+
+/* Each exported field is 4 bytes: int or fx (a bool is an int). The editor reads these lines. */
+#define EXPORT_INT(T, field, value)	{ #field, offsetof(T, field) + 0 * sizeof(char[sizeof(((T *)0)->field) == 4 ? 1 : -1]), (value) }
+#define EXPORT_FIXED(T, field, value)	{ #field, offsetof(T, field) + 0 * sizeof(char[sizeof(((T *)0)->field) == 4 ? 1 : -1]), FX(value) }
+#define EXPORTS(...)			(const Export[]){ __VA_ARGS__, { 0, 0, 0 } }
+#define SCRIPT(T, ...)			const Script script_##T = { .name = #T, .state_size = sizeof(T), __VA_ARGS__ }
+#define STATE(node, T)			((T *)(node)->state)
+
+/* Node types. */
+typedef enum NodeType {
+	NODE, NODE_2D, SPRITE_2D, ANIMATED_SPRITE_2D, TILE_MAP, CAMERA_2D, CANVAS_LAYER, LABEL, COLOR_RECT,
+	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER
+} NodeType;
+
+/* What the scene compiler writes: const tables, read from the disc's program as they are. */
+typedef struct AnimationDef {
+	const char *name;
+	uint16_t first, count, ticks;
+	bool loop;
+} AnimationDef;
+
+typedef struct SpriteDef {
+	uint16_t texture;
+	uint16_t frame;
+	bool flip_h, centered;
+	uint8_t animation_count;
+	int8_t autoplay;		/* an animation, or -1 */
+	const AnimationDef *animations;
+} SpriteDef;
+
+typedef struct TileMapDef {
+	uint16_t resource;
+	uint16_t parallax_x, parallax_y;	/* 256 moves with the camera, 0 stays */
+	bool front;
+} TileMapDef;
+
+typedef struct CameraDef {
+	int16_t left, top, right, bottom;	/* limits, in world dots */
+	uint8_t smoothing;			/* 0 none; n moves 1/2^n of the way each frame */
+} CameraDef;
+
+typedef struct LabelDef { const char *text; Color color; } LabelDef;
+typedef struct RectDef { int16_t width, height; Color color; } RectDef;
+typedef struct ShapeDef { int16_t x, y, width, height; uint8_t layer, mask; } ShapeDef;
+typedef struct TimerDef { uint16_t frames; bool one_shot, autostart; } TimerDef;
+typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; } AudioDef;
+
+typedef struct ExportValue { uint8_t index; int32_t value; } ExportValue;
+
+typedef struct NodeDef {
+	const char *name;
+	int16_t parent;			/* an earlier node, -1 for the root */
+	uint8_t type;
+	bool visible;
+	int16_t z_index;
+	fx x, y;
+	const void *data;		/* the type's Def */
+	const Script *script;
+	const ExportValue *exports;
+	uint8_t export_count;
+} NodeDef;
+
+typedef struct ConnectionDef { uint16_t from, to; uint8_t signal; SignalFn fn; } ConnectionDef;
+
+typedef struct PackedScene {
+	const NodeDef *nodes;
+	const ConnectionDef *connections;
+	uint16_t node_count, connection_count;
+} PackedScene;
+
+typedef struct TileMapResource {
+	const TileMapAsset *asset;
+	const uint8_t *solid;		/* a byte a tile, row by row */
+	uint16_t width, height;		/* tiles */
+	uint8_t tile_size;		/* 8 or 16 */
+} TileMapResource;
+
+typedef struct Project {
+	const PackedScene *main_scene;
+	const SpriteAsset *const *textures;
+	const TileMapResource *tile_maps;
+	const SoundAsset *const *sounds;
+	const uint32_t *actions;	/* the buttons of each action */
+	uint16_t texture_count, tile_map_count, sound_count, action_count;
+	Color background;
+} Project;
+
+/* A node. Scripts read and write x, y, visible, z_index and the type's own fields; the rest is the engine's. */
+struct Node {
+	fx x, y;			/* from the parent */
+	int16_t z_index;		/* larger is drawn over; ties go in tree order */
+	bool visible;			/* hides the children too */
+	uint8_t type;
+	uint8_t flags;
+	const char *name;
+	Node *parent, *first_child, *last_child, *next;
+	const NodeDef *def;
+	const Script *script;
+	void *state;
+	union {
+		struct {
+			uint16_t frame;
+			bool flip_h;
+			int8_t animation;	/* playing, or -1 */
+			uint16_t ticks;
+			bool finished;
+		} sprite;
+		struct { fx x, y; bool current, placed; } camera;	/* x, y: the view's centre */
+		struct { char text[SATURNADO_LABEL_SIZE]; Color color; } label;
+		struct { int16_t width, height; Color color; } rect;
+		struct {
+			fx velocity_x, velocity_y;		/* dots a frame */
+			bool on_floor, on_wall, on_ceiling;
+		} body;
+		struct { Node *overlaps[SATURNADO_MAX_OVERLAPS]; uint8_t count; bool monitoring; } area;
+		struct { uint16_t left; bool running; } timer;
+	};
+};
+
+/* The tree. */
+Node *get_root(void);
+Node *get_node(Node *from, const char *path);		/* "Child/Grandchild", "..", "/" the root; NULL if none */
+Node *spawn(Node *parent, const PackedScene *scene, fx x, fx y);
+void preload(const PackedScene *scene);			/* loads its textures now, not at its first spawn */
+void queue_free(Node *node);				/* at the end of the frame, with its children */
+void change_scene(const PackedScene *scene);		/* before the next frame */
+fx global_x(const Node *node);
+fx global_y(const Node *node);
+
+/* Signals. */
+void signal_connect(Node *source, int signal, Node *target, SignalFn fn);
+void signal_emit(Node *source, int signal, Node *other);
+
+/* Input: the actions are project.h's ACTION_*. */
+static inline bool is_action_pressed(int action) { return isActionDown(action); }
+static inline bool is_action_just_pressed(int action) { return isActionPressed(action); }
+static inline bool is_action_just_released(int action) { return isActionReleased(action); }
+/* -1, 0 or 1 */
+static inline int get_axis(int negative, int positive) { return isActionDown(positive) - isActionDown(negative); }
+
+/* What each type does. */
+void sprite_play(Node *sprite, const char *animation);	/* goes on if it is already playing */
+void sprite_stop(Node *sprite);
+void move_and_slide(Node *body);			/* moves by its velocity, stopped by solid tiles and StaticBody2D */
+void timer_start(Node *timer, int frames);		/* 0: the scene's frames */
+void timer_stop(Node *timer);
+void label_set_text(Node *label, const char *format, ...) __attribute__((format(printf, 2, 3)));
+void camera_make_current(Node *camera);
+void audio_play(Node *player);
+void audio_stop(Node *player);
+
+int random_range(int from, int to);			/* both included */
+
+/* Stops the game with a message on the screen. */
+void saturnado_panic(const char *what, const char *which) __attribute__((noreturn));
+
+void saturnado_run(const Project *project) __attribute__((noreturn));
+
+#endif

@@ -1,0 +1,17 @@
+{
+  "root": {
+    "name": "Spark",
+    "type": "ColorRect",
+    "script": "scripts/spark.c",
+    "props": {
+      "width": 3,
+      "height": 3,
+      "color": [
+        31,
+        28,
+        8
+      ],
+      "z_index": 20
+    }
+  }
+}

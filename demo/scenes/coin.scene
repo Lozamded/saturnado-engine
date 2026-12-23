@@ -1,0 +1,47 @@
+{
+  "root": {
+    "name": "Coin",
+    "type": "Area2D",
+    "script": "scripts/coin.c",
+    "props": {
+      "shape_x": -6,
+      "shape_y": -6,
+      "shape_w": 12,
+      "shape_h": 12,
+      "layer": 0
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/coin.png",
+          "animations": {
+            "spin": {
+              "first": 0,
+              "count": 4,
+              "ticks": 7,
+              "loop": true
+            }
+          },
+          "autoplay": "spin"
+        }
+      },
+      {
+        "name": "Sound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/coin.wav"
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": ".",
+      "signal": "body_entered",
+      "to": ".",
+      "method": "coin_on_body_entered"
+    }
+  ]
+}
