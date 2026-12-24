@@ -19,6 +19,8 @@ typedef struct DrawItem {
 	int x, y;
 } DrawItem;
 
+typedef struct Delay { Node *node; void (*fn)(Node *self); uint32_t frame; } Delay;	/* node: NULL if unused */
+
 typedef struct Box { int x, y, width, height; } Box;
 
 static const Project *_project;
@@ -31,6 +33,8 @@ static Node *_root;
 static Node *_camera;
 static const PackedScene *_next_scene;
 static bool _free_queued;
+static Delay _delays[SATURNADO_MAX_DELAYS];
+static uint32_t _frame;
 static uint32_t _seed = 0x2F6E2B1;
 
 /* Assets, loaded at their first use and freed at change_scene. One spare entry: C has no arrays of 0. */
@@ -204,6 +208,17 @@ get_node(Node *from, const char *path)
 		if (*path == '/') {
 			path++;
 		}
+	}
+	return node;
+}
+
+Node *
+node_at(Node *from, const char *path)
+{
+	Node * const node = get_node(from, path);
+
+	if (node == NULL) {
+		saturnado_panic("No node of this name:", path);
 	}
 	return node;
 }
@@ -396,6 +411,34 @@ spawn(Node *parent, const PackedScene *scene, fx x, fx y)
 }
 
 void
+after(Node *node, int frames, void (*fn)(Node *self))
+{
+	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+		if (_delays[i].node == NULL) {
+			_delays[i] = (Delay){ .node = node, .fn = fn, .frame = _frame + (uint32_t)((frames > 0) ? frames : 1) };
+			return;
+		}
+	}
+	saturnado_panic("Too many after() waiting", node->name);
+}
+
+/* One that a call adds is for a later frame, so where it lands in the table doesn't matter. */
+static void
+_delays_process(void)
+{
+	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+		const Delay delay = _delays[i];
+
+		if ((delay.node != NULL) && (delay.frame == _frame)) {
+			_delays[i].node = NULL;
+			if (!_dying(delay.node)) {
+				delay.fn(delay.node);
+			}
+		}
+	}
+}
+
+void
 queue_free(Node *node)
 {
 	node->flags |= FLAG_FREE_QUEUED;
@@ -467,6 +510,11 @@ _free_flush(void)
 	}
 
 	/* Nothing may point to them. */
+	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+		if ((_delays[i].node != NULL) && (_delays[i].node->flags & FLAG_FREE_QUEUED)) {
+			_delays[i].node = NULL;
+		}
+	}
 	for (int i = 0; i < _connection_count; i++) {
 		Connection * const c = &_connections[i];
 
@@ -1069,6 +1117,8 @@ saturnado_run(const Project *project)
 			_root = _instantiate(scene, NULL);
 			_ready(_root);
 		}
+		_frame++;
+		_delays_process();
 		_process(_root);
 		_areas_process();
 		if (_free_queued) {

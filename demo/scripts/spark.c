@@ -1,28 +1,28 @@
 #include "project.h"
 
-typedef struct Spark { fx vx, vy; int life; } Spark;
+SCRIPT(Spark)
+{
+	fx vx, vy;
+};
 
 static void
-spark_ready(Node *self)
+gone(Node *self)
 {
-	Spark *s = STATE(self, Spark);
-
-	s->vx = random_range(-FX(1.5), FX(1.5));
-	s->vy = random_range(-FX(3), -FX(1));
-	s->life = random_range(15, 25);
+	queue_free(self);
 }
 
-static void
-spark_process(Node *self)
+void
+_ready(Node *self)
 {
-	Spark *s = STATE(self, Spark);
-
-	s->vy += FX(0.2);
-	self->x += s->vx;
-	self->y += s->vy;
-	if (--s->life == 0) {
-		queue_free(self);
-	}
+	me->vx = random_range(-FX(1.5), FX(1.5));
+	me->vy = random_range(-FX(3), -FX(1));
+	after(self, random_range(15, 25), gone);
 }
 
-SCRIPT(Spark, .ready = spark_ready, .process = spark_process);
+void
+_process(Node *self)
+{
+	me->vy += FX(0.2);
+	self->x += me->vx;
+	self->y += me->vy;
+}

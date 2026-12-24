@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import nodes
-from .project import IDENTIFIER, ProjectError
+from .project import CALLBACKS, IDENTIFIER, ProjectError
 
 VDP1_FRAMES = 442336 - 3552      # game2d.h: VDP1 VRAM for frames, less the font
 VDP2_TILES = 128 * 1024          # game2d.h: one map's tiles take up to a bank
@@ -61,6 +61,10 @@ class Compiler:
                 raise ProjectError(f"SIGNAL({name}): the engine has a signal of that name")
             self.signals[name] = nodes.SIGNAL_USER + i
         self.custom_signals = custom
+        taken = {}
+        for path, info in project.scripts.items():
+            if taken.setdefault(info.name, path) != path:
+                raise ProjectError(f"{path}: SCRIPT({info.name}) is {taken[info.name]}'s name too")
 
     # Assets
 
@@ -150,7 +154,7 @@ class Compiler:
     def scene(self, path):
         root, connections = self.project.expand(path)
         name = symbol(path)
-        flat, index, lines, tables = [], {}, [], []
+        flat, index, scripts, lines, tables = [], {}, {}, [], []
         textures, map_nodes = set(), []
 
         def walk(node, parent, where):
@@ -170,6 +174,7 @@ class Compiler:
                 if "min" in schema and not (isinstance(value, int) and schema["min"] <= value <= schema["max"]):
                     raise ProjectError(f"{shown}: {prop} is {value!r}, not {schema['min']} to {schema['max']}")
             number = index[where] = len(flat)
+            scripts[where] = node.get("script")
             flat.append(self._node(node, parent, f"{name}_{number}", shown, tables, textures, map_nodes))
             for child in node.get("children", []):
                 walk(child, number, child["name"] if where == "." else f"{where}/{child['name']}")
@@ -195,6 +200,11 @@ class Compiler:
                 raise ProjectError(f"{path}: no signal {c['signal']!r}; a script declares its own with SIGNAL(name)")
             if not IDENTIFIER.match(c["method"]):
                 raise ProjectError(f"{path}: {c['method']!r} is not a function's name")
+            script = scripts[c["to"]]
+            if script is None or c["method"] not in self.project.scripts[script].functions:
+                raise ProjectError(f"{path}: {c['signal']} calls {c['method']} on {c['to']!r}, and "
+                                   + (f"{script} has no void {c['method']}(Node *self, Node *other)" if script
+                                      else "that node has no script"))
             self.methods.add(c["method"])
             wired.append(f"\t{{ {index[c['from']]}, {index[c['to']]}, SIGNAL_{c['signal'].upper()}, {c['method']} }},")
         if wired:
@@ -342,6 +352,8 @@ class Compiler:
             "int", "main(void)", "{", "\tsaturnado_run(&project);", "}", ""]
         write_if_changed(self.out / "project.c", "\n".join(code))
 
+        self.sources = [self.out / "project.c", *(self.script(p, i) for p, i in self.project.scripts.items())]
+
         write_if_changed(self.out / "assets.json", json.dumps({
             "textures": [{k: t[k] for k in ("path", "w", "h")} for t in self.texture_info],
             "maps": [f"{m['name']}.png" for m in self.map_info]}))
@@ -358,6 +370,30 @@ class Compiler:
         self.assets += [(self.out / f"{m['name']}.png", f"FORMAT tile{m['bits']} CELL {m['size']}", m["name"])
                         for m in self.map_info]
         self.assets += [(self.project.folder / p, "FORMAT pcm", s) for p, s in zip(self.sounds, sound_names)]
+
+    def script(self, path, info):
+        """The file that is compiled for a script: it, between what its macros need and its table."""
+        name = info.name
+        lines = [f"/* Written by Saturnado for {path}: don't edit. */", '#include "project.h"',
+                 '#pragma GCC diagnostic ignored "-Wunused-parameter"', "", "/* The other scripts' functions. */"]
+        lines += [prototype for other in self.project.scripts.values() if other is not info
+                  for function, prototype in other.prototypes.items() if function not in info.defined]
+        lines += ["", f"#define me ((struct {name} *)self->state)"]
+        lines += [f"#define {c} {name}{c}" for c in info.callbacks]
+        lines += [f'#include "{(self.project.folder / path).as_posix()}"', ""]
+        if info.exports:
+            lines.append(f"static const Export {name}_exports[] = {{")
+            for e in info.exports:
+                value = f"FX({e['text']})" if e["kind"] == "fixed" else f"({e['text']})"
+                lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {value} }},")
+            lines += ["\t{ NULL, 0, 0 }", "};"]
+        ready, process, leave = (c if c in info.callbacks else "NULL" for c in CALLBACKS)
+        lines += [f"const Script script_{name} = {{", f"\t.name = \"{name}\", .state_size = sizeof(struct {name}),",
+                  f"\t.ready = {ready}, .process = {process}, .exit = {leave},",
+                  f"\t.exports = {name + '_exports' if info.exports else 'NULL'}", "};", ""]
+        made = self.out / f"script_{name}.c"
+        write_if_changed(made, "\n".join(lines))
+        return made
 
     def report(self):
         lines = [f"{path}: {count} nodes, {used / 1024:.1f} of {VDP1_FRAMES / 1024:.0f} KB of sprites, "

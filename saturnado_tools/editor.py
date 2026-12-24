@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from . import nodes
 from .build import disc_folder
 from .document import Document
+from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -292,9 +293,12 @@ class Palette(QWidget):
 
 
 class Window(QMainWindow):
-    def __init__(self, folder):
+    def __init__(self, folder, session=None):
+        """session: what opens other projects, manager.py's; None where there is only this window."""
         super().__init__()
         self.project = Project(folder)
+        self.session = session
+        self.leaving = False
         self.document = None
         self.tile = 0
         self.process = None
@@ -333,7 +337,10 @@ class Window(QMainWindow):
         self.resizeDocks([output], [130], Qt.Vertical)
         self.actions_make()
         self.scenes_fill()
-        self.open(self.project.settings["main_scene"])
+        main, scenes = self.project.settings.get("main_scene"), self.project.scene_paths()
+        if not scenes:
+            raise ProjectError(f"{self.project.folder}: it has no scenes")
+        self._open(main if main in scenes else scenes[0])
 
     def dock(self, title, widget, area):
         dock = QDockWidget(title)
@@ -355,6 +362,13 @@ class Window(QMainWindow):
             bar.addAction(made)
             return made
 
+        if self.session:
+            button = QToolButton(text="Project", popupMode=QToolButton.InstantPopup)
+            self.project_menu = QMenu(self)
+            self.project_menu.aboutToShow.connect(self.project_menu_fill)
+            button.setMenu(self.project_menu)
+            bar.addWidget(button)
+            bar.addSeparator()
         add = QToolButton(text="+ Node", popupMode=QToolButton.InstantPopup)
         self.add_menu = QMenu(self)
         self.add_menu.aboutToShow.connect(self.add_menu_fill)
@@ -383,6 +397,31 @@ class Window(QMainWindow):
             slot()
         except (ProjectError, OSError) as e:
             QMessageBox.warning(self, "Saturnado", str(e))
+
+    # Projects
+
+    def project_menu_fill(self):
+        menu, session = self.project_menu, self.session
+        menu.clear()
+        menu.addAction("New project...", lambda: session.new(self))
+        menu.addAction("Open project...", lambda: session.browse(self))
+        others = [f for f in session.projects.folders if f != self.project.folder and project_title(f)]
+        if others:
+            menu.addSection("Recent")
+        for folder in others[:8]:
+            action = menu.addAction(project_title(folder).replace("&", "&&"),
+                                    lambda f=folder: session.guard(lambda: session.open(f), self))
+            action.setToolTip(str(folder))
+        menu.setToolTipsVisible(True)
+        menu.addSeparator()
+        menu.addAction("Open this project's folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.project.folder))))
+        menu.addAction("Project manager", lambda: session.guard(session.manage, self))
+
+    def may_leave_project(self):
+        if self.process is not None:
+            raise ProjectError("The build or the game is still running: wait for it, or close the emulator, first")
+        return self.may_leave()
 
     # Scenes
 
@@ -438,7 +477,7 @@ class Window(QMainWindow):
         self.update_title()
 
     def closeEvent(self, event):
-        event.accept() if self.may_leave() else event.ignore()
+        event.accept() if self.leaving or self.may_leave() else event.ignore()
 
     # What is shown
 
@@ -719,8 +758,14 @@ class Window(QMainWindow):
             for i, child in enumerate(n.get("children", [])):
                 walk(child, where + (i,))
         walk(self.document.scene["root"], ())
-        method.addItems(sorted({f for s in self.project.scripts.values() for f in s.functions}))
-        method.setCurrentText("")
+
+        def methods(*_):
+            method.clear()
+            info = self.project.scripts.get(self.script_at(to.currentText()))
+            method.addItems(sorted(info.functions) if info else [])
+            method.setCurrentText("")
+        to.currentIndexChanged.connect(methods)
+        methods()
         form.addRow("signal", signal)
         form.addRow("to", to)
         form.addRow("function", method)
@@ -730,13 +775,31 @@ class Window(QMainWindow):
         button.clicked.connect(lambda: self.edit_later(
             lambda: self.connect_(here, signal.currentText(), to.currentText(), method.currentText().strip())))
         column.addWidget(button)
-        column.addWidget(QLabel("The function, in any script:\nvoid name(Node *self, Node *other)"))
+        column.addWidget(QLabel("The function is in the script of the node it goes to.\nWith a new name, it is added there."))
         column.addStretch(1)
         self.signals.setWidget(panel)
+
+    def script_at(self, path):
+        """The script of the node at a path from the root, its instance's included."""
+        node = self.document.scene["root"]
+        for name in path.split("/") if path != "." else []:
+            node = next(c for c in node["children"] if c["name"] == name)
+        return self.document.resolved(node).get("script")
 
     def connect_(self, source, signal, to, method):
         if not method.isidentifier():
             raise ProjectError("The function needs a C name, as coin_on_body_entered")
+        script = self.script_at(to)
+        if not script:
+            raise ProjectError(f"{to} has no script to put the function in")
+        self.project.reload_scripts()
+        if method not in self.project.scripts[script].functions:
+            for path, info in self.project.scripts.items():
+                if method in info.defined:
+                    raise ProjectError(f"{path} has another function named {method}")
+            with open(self.project.folder / script, "a", encoding="utf-8") as f:
+                f.write(HANDLER.format(name=method))
+            self.log.appendPlainText(f"Added {method}() to {script}")
         self.document.checkpoint()
         self.document.scene["connections"].append({"from": source, "signal": signal, "to": to, "method": method})
 
@@ -777,30 +840,25 @@ class Window(QMainWindow):
 
 SCRIPT = """#include "project.h"
 
-typedef struct {kind} {{
-	int unused;
-}} {kind};
-
-static void
-{name}_ready(Node *self)
+SCRIPT({kind})
 {{
-	(void)self;
+	EXPORT(fx, speed, 1);
+}};
+
+void
+_ready(Node *self)
+{{
 }}
 
-static void
-{name}_process(Node *self)
+void
+_process(Node *self)
 {{
-	(void)self;
 }}
-
-SCRIPT({kind}, .ready = {name}_ready, .process = {name}_process);
 """
 
-
-def main(folder):
-    if not (Path(folder) / PROJECT_FILE).is_file():
-        raise ProjectError(f"{folder}: no {PROJECT_FILE} there; saturnado.py new <folder> makes a project")
-    app = QApplication.instance() or QApplication(sys.argv[:1])
-    window = Window(folder)
-    window.show()
-    return app.exec()
+HANDLER = """
+void
+{name}(Node *self, Node *other)
+{{
+}}
+"""

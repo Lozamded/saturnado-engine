@@ -1,0 +1,5 @@
+# Only for a virtual environment: see README.md. On Debian and Ubuntu, apt's packages do the same.
+Pillow>=10
+PySide6-Essentials>=6.6
+cmake>=3.21
+ninja>=1.11

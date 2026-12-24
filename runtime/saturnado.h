@@ -2,7 +2,7 @@
  * Saturnado: a node-tree 2D engine for the Sega Saturn, inspired by Godot, on Janus's libgame2d.
  *
  * A game is scenes (trees of nodes, compiled from .scene files to const tables) and scripts (C files whose
- * functions the engine calls: ready, process). Numbers with a fraction are 16.16 fixed point: the SH-2 has no FPU.
+ * functions the engine calls: _ready, _process, _exit_tree). Numbers with a fraction are 16.16 fixed point: the SH-2 has no FPU.
  */
 #ifndef SATURNADO_H
 #define SATURNADO_H
@@ -20,6 +20,7 @@
 #ifndef SATURNADO_MAX_CONNECTIONS
 #define SATURNADO_MAX_CONNECTIONS	128
 #endif
+#define SATURNADO_MAX_DELAYS	32	/* after()s waiting */
 #define SATURNADO_MAX_OVERLAPS	8	/* what one Area2D tracks at once */
 #define SATURNADO_LABEL_SIZE	40	/* a Label's text, its end included */
 
@@ -29,6 +30,17 @@ typedef int32_t fx;
 static inline fx fx_from_int(int n) { return (fx)((uint32_t)n << 16); }
 static inline int fx_to_int(fx v) { return v >> 16; }		/* rounds down */
 static inline fx fx_mul(fx a, fx b) { return (fx)(((int64_t)a * b) >> 16); }
+
+/* For int and fx alike. */
+static inline int32_t clamp(int32_t v, int32_t low, int32_t high) { return (v < low) ? low : (v > high) ? high : v; }
+static inline int sign(int32_t v) { return (v > 0) - (v < 0); }
+/* Goes to a value by a step at most, and stops there. */
+static inline int32_t
+move_toward(int32_t from, int32_t to, int32_t step)
+{
+	return (from < to) ? ((to - from <= step) ? to : from + step) : ((from - to <= step) ? to : from - step);
+}
+static inline fx lerp(fx from, fx to, fx weight) { return from + fx_mul(to - from, weight); }	/* weight: 0 to FX(1) */
 
 typedef struct Node Node;
 
@@ -47,7 +59,30 @@ enum {
 /* self is the node the signal is connected to, other what the signal is about. */
 typedef void (*SignalFn)(Node *self, Node *other);
 
-/* Scripts. */
+/*
+ * Scripts. A script is a C file with one SCRIPT, the data each node of it has:
+ *
+ *	SCRIPT(Player)
+ *	{
+ *		EXPORT(fx, speed, 2);		// in the inspector; int or fx
+ *		int lives;			// starts at 0
+ *	};
+ *
+ *	void _process(Node *self) { self->x += me->speed; }
+ *
+ * In its functions that take a Node *self, me is that node's data. The build finds _ready (once, after the
+ * children's), _process (every frame, before the children's) and _exit_tree (as the node is freed) by their names,
+ * and declares each script's functions that aren't static to the other scripts.
+ */
+#define SCRIPT(T)			typedef struct T T; struct T
+#define EXPORT(type, name, value)	type name
+
+/* Of the function's own self. */
+#define $(path)			node_at(self, path)	/* a node that must be there: $("Sprite"), $("../Door") */
+#define play(path)		audio_play($(path))	/* an AudioPlayer: play("JumpSound") */
+#define emit(signal)		signal_emit(self, signal, self)
+
+/* What the build writes for each script. */
 typedef struct Export {
 	const char *name;
 	uint16_t offset;
@@ -62,13 +97,6 @@ typedef struct Script {
 	void (*exit)(Node *self);	/* as the node is freed */
 	const Export *exports;		/* ends with a NULL name */
 } Script;
-
-/* Each exported field is 4 bytes: int or fx (a bool is an int). The editor reads these lines. */
-#define EXPORT_INT(T, field, value)	{ #field, offsetof(T, field) + 0 * sizeof(char[sizeof(((T *)0)->field) == 4 ? 1 : -1]), (value) }
-#define EXPORT_FIXED(T, field, value)	{ #field, offsetof(T, field) + 0 * sizeof(char[sizeof(((T *)0)->field) == 4 ? 1 : -1]), FX(value) }
-#define EXPORTS(...)			(const Export[]){ __VA_ARGS__, { 0, 0, 0 } }
-#define SCRIPT(T, ...)			const Script script_##T = { .name = #T, .state_size = sizeof(T), __VA_ARGS__ }
-#define STATE(node, T)			((T *)(node)->state)
 
 /* Node types. */
 typedef enum NodeType {
@@ -184,8 +212,11 @@ struct Node {
 /* The tree. */
 Node *get_root(void);
 Node *get_node(Node *from, const char *path);		/* "Child/Grandchild", "..", "/" the root; NULL if none */
+Node *node_at(Node *from, const char *path);		/* the same, but none stops the game and says which */
 Node *spawn(Node *parent, const PackedScene *scene, fx x, fx y);
 void preload(const PackedScene *scene);			/* loads its textures now, not at its first spawn */
+/* Calls fn(node) that many frames from now, unless the node is freed before. */
+void after(Node *node, int frames, void (*fn)(Node *self));
 void queue_free(Node *node);				/* at the end of the frame, with its children */
 void change_scene(const PackedScene *scene);		/* before the next frame */
 fx global_x(const Node *node);

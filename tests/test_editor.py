@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -12,11 +13,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from saturnado_tools import nodes  # noqa: E402
+from saturnado_tools.build import build  # noqa: E402
 from saturnado_tools.compiler import Compiler  # noqa: E402
 from saturnado_tools.editor import Window  # noqa: E402
-from saturnado_tools.project import Project, ProjectError  # noqa: E402
+from saturnado_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
+from saturnado_tools.project import Project, ProjectError, new_project  # noqa: E402
 
 
 def mouse(view, kind, point, button=Qt.LeftButton):
@@ -62,6 +65,27 @@ class Editor(unittest.TestCase):
                 if found is not None:
                     return found
         return walk(self.window.document.scene["root"], ())
+
+    def test_connecting_to_a_new_function_adds_it_to_the_script(self):
+        self.window.open("scenes/coin.scene")
+        self.window.connect_(".", "body_exited", ".", "coin_on_body_exited")
+        self.window.save()
+        self.assertIn("coin_on_body_exited(Node *self, Node *other)", (self.folder / "scripts/coin.c").read_text())
+        Compiler(Project(self.folder), self.temporary / "out").compile()
+        with self.assertRaisesRegex(ProjectError, "crab.c has another"):
+            self.window.connect_(".", "body_exited", ".", "crab_on_body_entered")
+        with self.assertRaisesRegex(ProjectError, "no script"):
+            self.window.connect_(".", "body_exited", "Sprite", "anything")
+
+    def test_a_new_script_compiles(self):
+        with mock.patch("saturnado_tools.editor.QInputDialog.getText", return_value=("space cat", True)):
+            self.window.open("scenes/title.scene")
+            self.window.select(self.find("Runner"))
+            self.window.script_new()
+        self.window.save()
+        project = Project(self.folder)
+        self.assertEqual(project.scripts["scripts/space_cat.c"].callbacks, ["_ready", "_process"])
+        build(project, "host", lambda _: None)
 
     def test_open_disc_folder_says_when_there_is_no_disc(self):
         with self.assertRaisesRegex(ProjectError, "no disc yet"):
@@ -133,6 +157,102 @@ class Editor(unittest.TestCase):
         self.window.save()
         Compiler(Project(self.folder), self.temporary / "out").compile()
         self.assertIn(str(int(300.5 * 65536)), (self.temporary / "out/project.c").read_text())
+
+
+
+class Projects(unittest.TestCase):
+    """The project manager, with a list of its own: never the user's."""
+
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        self.folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.config = self.folder / "config/projects.json"
+        self.session = Session(ProjectList(self.config))
+        self.session.projects.folders = []
+        self.addCleanup(self.close)
+
+    def close(self):
+        if self.session.window:
+            self.session.window.leaving = True
+            self.session.window.close()
+
+    def make(self, title):
+        self.session.create(self.folder / title.lower(), title)
+        return self.folder / title.lower()
+
+    def test_a_new_project_opens_and_is_remembered(self):
+        self.session.manage()
+        one = self.make("One")
+        self.assertIsInstance(self.session.window, Window)
+        self.assertIn("One", self.session.window.windowTitle())
+        again = ProjectList(self.config)
+        self.assertEqual((again.folders, again.location), ([one], self.folder))
+
+    def test_changing_projects_puts_the_last_first(self):
+        one, two = self.make("One"), self.make("Two")
+        self.session.window.project_menu_fill()
+        self.assertIn("One", [a.text() for a in self.session.window.project_menu.actions()])
+        self.session.open(one)
+        self.assertEqual(self.session.window.project.folder, one)
+        self.assertEqual(self.session.projects.folders, [one, two])
+
+    def test_unsaved_work_can_stop_the_change(self):
+        one, two = self.make("One"), self.make("Two")
+        window = self.session.window
+        window.edit(lambda: window.document.add({"name": "Extra", "type": "Node2D"}))
+        for answer, leaves in ((QMessageBox.Cancel, False), (QMessageBox.Save, True)):
+            with mock.patch.object(QMessageBox, "question", return_value=answer) as asked:
+                self.session.open(one)
+            self.assertEqual(asked.call_count, 1)
+            self.assertEqual(self.session.window is not window, leaves)
+        self.assertIn("Extra", (two / "scenes/main.scene").read_text())
+
+    def test_a_running_build_stops_the_change(self):
+        one, _ = self.make("One"), self.make("Two")
+        window = self.session.window
+        window.process = object()
+        with self.assertRaisesRegex(ProjectError, "still running"):
+            self.session.open(one)
+        window.process = None
+        self.assertIs(self.session.window, window)
+
+    def test_a_broken_project_leaves_the_open_one(self):
+        self.make("One")
+        window = self.session.window
+        new_project(self.folder / "bad", "Bad")
+        (self.folder / "bad/project.saturnado").write_text("{")
+        with self.assertRaises(ProjectError):
+            self.session.open(self.folder / "bad")
+        self.assertIs(self.session.window, window)
+
+    def test_the_list_shows_what_is_gone_and_removing_deletes_nothing(self):
+        one, two = self.make("One"), self.make("Two")
+        self.session.manage()
+        manager = self.session.window
+        self.assertIsInstance(manager, Manager)
+        manager.remove()
+        self.assertTrue((two / "project.saturnado").is_file())
+        self.assertEqual(self.session.projects.folders, [one])
+        shutil.rmtree(one)
+        manager.fill()
+        self.assertIn("not found", manager.list.item(0).text())
+        self.assertFalse(manager.open_button.isEnabled())
+
+    def test_the_dialog_refuses_a_folder_in_use(self):
+        dialog = NewProject(self.folder)
+        self.assertFalse(dialog.create.isEnabled())
+        dialog.title.setText("Niño's Game")
+        self.assertTrue(dialog.create.isEnabled())
+        self.assertEqual(dialog.folder, self.folder / "nino_s_game")
+        new_project(dialog.folder, "Niño's Game")
+        dialog.check()
+        self.assertFalse(dialog.create.isEnabled())
+
+    def test_a_damaged_list_starts_again(self):
+        self.config.parent.mkdir()
+        self.config.write_text("[1")
+        self.assertEqual(ProjectList(self.config).folders, [ROOT / "demo"])
 
 
 if __name__ == "__main__":

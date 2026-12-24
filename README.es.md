@@ -18,8 +18,7 @@ comandos desde esta carpeta, la que contiene `saturnado.py`.
 sudo apt install git curl xz-utils gcc cmake ninja-build python3 python3-pil python3-pyside6.qtwidgets
 ```
 
-Si tu sistema no tiene un paquete de PySide6, instálalo con `pip install PySide6` en un entorno virtual. Solo lo necesita
-el editor.
+Si tu sistema no tiene un paquete de PySide6, usa un [entorno virtual](#otros-sistemas-o-un-entorno-virtual).
 
 **2. Descarga el compilador para Saturn**, el paquete Janus 0.1.0 (una descarga de 102 MB):
 
@@ -40,6 +39,50 @@ python3 saturnado.py build demo
 El disco terminado queda en `demo/build/moonrun/`: `moonrun.cue` y `moonrun.iso`. Mantén los dos archivos juntos.
 Puedes borrar `demo/build/` cuando quieras: la siguiente compilación lo vuelve a crear.
 
+## Otros sistemas, o un entorno virtual
+
+Un entorno virtual mantiene los paquetes de Python de este proyecto separados de los del sistema. En Linux es opcional:
+sustituye a los paquetes del paso 1, salvo `git`, `curl`, `xz-utils`, `gcc` y `python3`; el paso 2 es el mismo. En macOS y
+Windows es la forma de instalarlos. Si usas uno, ejecuta todos los comandos de esta página con su Python, en lugar de
+`python3`.
+
+**Linux**
+
+```
+sudo apt install python3-venv
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python saturnado.py
+```
+
+**macOS** (sin probar todavía)
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+mkdir -p .tools
+curl -L -o .tools/janus.tar.xz https://github.com/cheviman/saturn-fullset/releases/download/v0.1.0/janus-0.1.0-macos-universal.tar.xz
+echo "b7b660d6653fb291ed34ff8658450a8df6fbadb5a0c16b853660a5573e3dbfe6  .tools/janus.tar.xz" | shasum -a 256 -c
+tar -xf .tools/janus.tar.xz -C .tools
+mv .tools/janus-0.1.0-macos-universal .tools/janus
+.venv/bin/python saturnado.py
+```
+
+**Windows** (sin probar todavía; en PowerShell)
+
+```
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+mkdir .tools
+curl.exe -L -o .tools\janus.zip https://github.com/cheviman/saturn-fullset/releases/download/v0.1.0/janus-0.1.0-windows-x64.zip
+Get-FileHash .tools\janus.zip
+Expand-Archive .tools\janus.zip .tools
+Rename-Item .tools\janus-0.1.0-windows-x64 janus
+.venv\Scripts\python saturnado.py
+```
+
+`Get-FileHash` debe mostrar `2b1982cbd16d84ea8f746860a23c4865da630488489f33d060d821b3dc391e81`. `sim` y las pruebas del motor son solo para Linux.
+
 ## Jugar
 
 **En una Saturn real con un SAROO.** Copia la carpeta `demo/build/moonrun` completa dentro de la carpeta `ISO` de la
@@ -59,8 +102,18 @@ python3 saturnado.py run demo
 ## Crear tu propio juego
 
 ```
+python3 saturnado.py
+```
+
+Esto abre el gestor de proyectos: crea un proyecto nuevo o elige uno para abrirlo en el editor. Allí, **F7** compila el
+disco y **F5** lo compila y lo ejecuta. El menú **Project** del editor crea proyectos nuevos y cambia de uno a otro.
+"Remove from list" (quitar de la lista) nunca borra los archivos de un proyecto.
+
+Lo mismo desde la línea de comandos:
+
+```
 python3 saturnado.py new mijuego      # un proyecto vacío
-python3 saturnado.py edit mijuego     # el editor: F7 compila el disco, F5 lo compila y lo ejecuta
+python3 saturnado.py edit mijuego     # lo abre en el editor
 python3 saturnado.py build mijuego    # el disco, en mijuego/build/mijuego/
 ```
 
@@ -81,7 +134,7 @@ python3 -m unittest discover -s tests       # las pruebas del propio motor
 |---|---|
 | `project.saturnado` | nombre, escena principal, color de fondo y acciones de entrada |
 | `scenes/*.scene` | JSON: un árbol de nodos y sus conexiones de señales. Un nodo puede ser una instancia (`instance`) de otra escena |
-| `scripts/*.c` | cada uno con un solo `SCRIPT(...)`; se compilan todos |
+| `scripts/*.c` | cada uno con un solo `SCRIPT(Nombre)`; se compilan todos |
 | `assets/` | PNG y WAV |
 
 Nodos: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
@@ -90,32 +143,49 @@ StaticBody2D, Area2D, Timer, AudioPlayer. Sus propiedades están en `saturnado_t
 ## Un script
 
 ```c
-#include "project.h"            /* el motor, y los ACTION_*, SIGNAL_* y scene_* de este proyecto */
+#include "project.h"            /* el motor, tus ACTION_*, SIGNAL_* y scene_*, y las funciones de los otros scripts */
 
 SIGNAL(died);                   /* una señal propia: SIGNAL_DIED */
 
-typedef struct Player { fx speed; Node *sprite; } Player;       /* uno por cada nodo */
-
-static void player_ready(Node *self) { STATE(self, Player)->sprite = get_node(self, "Sprite"); }
-
-static void player_process(Node *self)          /* en cada fotograma */
+SCRIPT(Player)                  /* los datos de cada nodo que usa este script: me */
 {
-	self->body.velocity_x = get_axis(ACTION_LEFT, ACTION_RIGHT) * STATE(self, Player)->speed;
-	move_and_slide(self);
+	EXPORT(fx, speed, 2);   /* en el inspector; un int o un fx */
+	int lives;              /* empieza en 0 */
+	Node *sprite;
+};
+
+void _ready(Node *self)
+{
+	me->sprite = $("Sprite");
 }
 
-SCRIPT(Player, .ready = player_ready, .process = player_process,
-	.exports = EXPORTS(EXPORT_FIXED(Player, speed, 2)));    /* en el inspector */
+void _process(Node *self)       /* en cada fotograma */
+{
+	self->body.velocity_x = get_axis(ACTION_LEFT, ACTION_RIGHT) * me->speed;
+	move_and_slide(self);
+	if (is_action_just_pressed(ACTION_JUMP)) {
+		play("JumpSound");
+	}
+}
 ```
 
 | Godot | Aquí |
 |---|---|
-| `_ready`, `_process`, `@export` | `.ready`, `.process`, `EXPORT_INT` / `EXPORT_FIXED` |
-| `$Sprite`, `get_node("../X")` | `get_node(self, "Sprite")`, `get_node(self, "../X")` |
+| `_ready`, `_process`, `_exit_tree` | los mismos nombres, con `(Node *self)` |
+| `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
+| `speed` | `me->speed` |
+| `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
+| `$JumpSound.play()` | `play("JumpSound")` |
 | `scene.instantiate()` + `add_child` | `spawn(parent, &scene_coin, x, y)` |
-| `queue_free()`, `change_scene_to_packed` | `queue_free(node)`, `change_scene(&scene_level)` |
-| `died.emit()`, `connect` | `signal_emit(self, SIGNAL_DIED, self)`, `signal_connect(...)` |
+| `queue_free()`, `change_scene_to_packed` | `queue_free(self)`, `change_scene(&scene_level)` |
+| `died.emit()`, `connect` | `emit(SIGNAL_DIED)`, `signal_connect(...)` |
+| `await get_tree().create_timer(2).timeout` | `after(self, 120, function)` |
 | `move_and_slide()`, `is_on_floor()` | `move_and_slide(self)`, `self->body.on_floor` |
+| `clamp`, `lerp`, `move_toward`, `sign` | los mismos nombres |
+
+`me` funciona en cualquier función que tenga un `Node *self`. Las funciones de un script se pueden llamar desde los demás,
+como `player_die(node)`, salvo que sean `static`. Una señal llama a una función `void name(Node *self, Node *other)` del
+script del nodo al que está conectada; si no existe, el editor la añade al conectarla.
 
 Los números con decimales son `fx`, de punto fijo 16.16: `FX(1.5)`, `fx_mul(a, b)`. No uses `float`: el SH-2 no tiene FPU.
 Las velocidades se miden en píxeles por fotograma, no por segundo.

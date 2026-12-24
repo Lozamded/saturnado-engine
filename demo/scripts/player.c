@@ -2,41 +2,46 @@
 
 SIGNAL(died);
 
-typedef struct Player {
-	fx speed, jump, gravity;
+SCRIPT(Player)
+{
+	EXPORT(fx, speed, 2);
+	EXPORT(fx, jump, 5.5);
+	EXPORT(fx, gravity, 0.25);
 	int coyote;		/* frames left to jump after leaving the floor */
 	fx start_x, start_y;
 	Node *sprite;
-} Player;
+};
 
-void player_die(Node *self);
-
-static void
-player_ready(Node *self)
+void
+_ready(Node *self)
 {
-	Player *p = STATE(self, Player);
-
-	p->sprite = get_node(self, "Sprite");
-	p->start_x = self->x;
-	p->start_y = self->y;
+	me->sprite = $("Sprite");
+	me->start_x = self->x;
+	me->start_y = self->y;
 }
 
-static void
-player_process(Node *self)
+void
+player_die(Node *self)
 {
-	Player *p = STATE(self, Player);
+	self->x = me->start_x;
+	self->y = me->start_y;
+	self->body.velocity_y = 0;
+	play("HurtSound");
+	emit(SIGNAL_DIED);
+}
+
+void
+_process(Node *self)
+{
 	const int way = get_axis(ACTION_LEFT, ACTION_RIGHT);
 
-	self->body.velocity_x = way * p->speed;
-	self->body.velocity_y += p->gravity;
-	if (self->body.velocity_y > FX(6)) {
-		self->body.velocity_y = FX(6);
-	}
-	p->coyote = self->body.on_floor ? 6 : p->coyote - (p->coyote > 0);
-	if (is_action_just_pressed(ACTION_JUMP) && p->coyote > 0) {
-		self->body.velocity_y = -p->jump;
-		p->coyote = 0;
-		audio_play(get_node(self, "JumpSound"));
+	self->body.velocity_x = way * me->speed;
+	self->body.velocity_y = move_toward(self->body.velocity_y, FX(6), me->gravity);
+	me->coyote = self->body.on_floor ? 6 : move_toward(me->coyote, 0, 1);
+	if (is_action_just_pressed(ACTION_JUMP) && me->coyote > 0) {
+		self->body.velocity_y = -me->jump;
+		me->coyote = 0;
+		play("JumpSound");
 	}
 	/* A short press is a short jump. */
 	if (is_action_just_released(ACTION_JUMP) && self->body.velocity_y < -FX(2)) {
@@ -45,31 +50,11 @@ player_process(Node *self)
 	move_and_slide(self);
 
 	if (way != 0) {
-		p->sprite->sprite.flip_h = way < 0;
+		me->sprite->sprite.flip_h = way < 0;
 	}
-	sprite_play(p->sprite, !self->body.on_floor ? "jump" : (way != 0) ? "run" : "idle");
+	sprite_play(me->sprite, !self->body.on_floor ? "jump" : (way != 0) ? "run" : "idle");
 
 	if (self->y > FX(260)) {
 		player_die(self);
 	}
 }
-
-void
-player_die(Node *self)
-{
-	Player *p = STATE(self, Player);
-
-	self->x = p->start_x;
-	self->y = p->start_y;
-	self->body.velocity_y = 0;
-	audio_play(get_node(self, "HurtSound"));
-	signal_emit(self, SIGNAL_DIED, self);
-}
-
-SCRIPT(Player,
-	.ready = player_ready,
-	.process = player_process,
-	.exports = EXPORTS(
-		EXPORT_FIXED(Player, speed, 2),
-		EXPORT_FIXED(Player, jump, 5.5),
-		EXPORT_FIXED(Player, gravity, 0.25)));

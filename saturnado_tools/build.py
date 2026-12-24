@@ -3,10 +3,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from .compiler import Compiler, write_if_changed
-from .project import ProjectError
+from .project import ProjectError, plain_text
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "runtime"
@@ -59,9 +60,17 @@ def moved(output):
             or bool(tools) and Path(tools[1]) != JANUS / "bin")
 
 
+def disc_title(project):
+    """The title for the disc's header: ASCII, and nothing that CMake or the assembler would read as its own."""
+    text = re.sub(r"[^A-Za-z0-9 .,:!?&'()+*/_-]", "", plain_text(str(project.settings.get("title") or project.name)))
+    return text.strip()[:112] or project.name
+
+
 def environment():
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([str(ROOT / ".tools/bin"), str(JANUS / "bin"), env.get("PATH", "")])
+    # Beside Python: where pip puts cmake and ninja in a virtual environment.
+    env["PATH"] = os.pathsep.join([str(ROOT / ".tools/bin"), str(JANUS / "bin"), str(Path(sys.executable).parent),
+                                   env.get("PATH", "")])
     return env
 
 
@@ -91,9 +100,9 @@ def build(project, target, log=print):
     def quote(path):
         return '"' + Path(path).as_posix() + '"'
 
-    sources = [generated / "project.c", RUNTIME / "saturnado.c", *(project.folder / s for s in project.scripts)]
+    sources = [RUNTIME / "saturnado.c", *compiler.sources]
     text = (SATURN if target == "saturn" else HOST).format(
-        name=name, title=project.settings.get("title", name)[:112], janus=JANUS_SOURCE.as_posix(),
+        name=name, title=disc_title(project), janus=JANUS_SOURCE.as_posix(),
         sources=" ".join(map(quote, sources)))
     text += f"target_include_directories({name} PRIVATE {quote(RUNTIME)} {quote(generated)})\n"
     text += f"target_compile_options({name} PRIVATE -Wall -Wextra)\n"

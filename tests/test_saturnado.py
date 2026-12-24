@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from saturnado_tools import build, preview  # noqa: E402
 from saturnado_tools.compiler import Compiler  # noqa: E402
-from saturnado_tools.project import Project, ProjectError, scene_text  # noqa: E402
+from saturnado_tools.project import Project, ProjectError, new_project, scene_text  # noqa: E402
 
 
 def quiet(_):
@@ -139,6 +139,10 @@ class Compile(unittest.TestCase):
     def test_refuses_an_unknown_signal(self):
         self.refused("coin.scene", lambda s: s["connections"][0].update(signal="nope"), "no signal")
 
+    def test_refuses_a_function_of_another_nodes_script(self):
+        self.refused("coin.scene", lambda s: s["connections"][0].update(method="crab_on_body_entered"),
+                     "coin.c has no void crab_on_body_entered")
+
     def test_refuses_a_scene_inside_itself(self):
         self.refused("coin.scene", lambda s: s["root"]["children"].append(
             {"name": "Again", "instance": "scenes/coin.scene"}), "contains itself")
@@ -154,6 +158,65 @@ class Compile(unittest.TestCase):
         self.refused("level.scene", more, "5 TileMaps")
 
 
+class Scripts(unittest.TestCase):
+    """Small scripts on the root of an empty project."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        new_project(self.folder / "game")
+        self.folder /= "game"
+        path = self.folder / "scenes/main.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["script"] = "scripts/main.c"
+        path.write_text(json.dumps(scene))
+        (self.folder / "scenes/main_child.scene").write_text('{"root": {"name": "Child", "type": "Node2D"}}')
+
+    def play(self, *scripts, frames=10):
+        for name, text in zip(("main", "other"), scripts):
+            (self.folder / f"scripts/{name}.c").write_text('#include "project.h"\n' + text)
+        log = []
+        lines = build.simulate(build.build(Project(self.folder), "host", log.append), frames)
+        self.assertFalse([line for line in log if "warning" in line])
+        return "\n".join(lines).split("endFrame")
+
+    def test_helpers(self):
+        shown = self.play("""
+SCRIPT(Main) { EXPORT(int, start, -(2 + 1)); EXPORT(fx, half, 0.5); int calls; };
+static void never(Node *self) { saturnado_panic("called after it was freed", NULL); }
+static void later(Node *self) { if (++me->calls < 3) after(self, 2, later); label_set_text($("Hello"), "CALLS %d", me->calls); }
+void _ready(Node *self)
+{
+	Node *gone = spawn(self, &scene_main_child, 0, 0);
+	after(gone, 3, never);
+	queue_free(gone);
+	after(self, 2, later);
+	label_set_text($("Hello"), "%d %d %d %d %d %d", me->start, (int)me->half, (int)move_toward(5, 0, 2),
+		(int)move_toward(-1, 0, 2), (int)clamp(9, 0, 4), sign(-7) + (int)lerp(0, 8, FX(0.5)));
+}
+void _exit_tree(Node *self) { other_help(self, 1); }
+""", "SCRIPT(Other) { };\nvoid other_help(Node *self, int n) { }\n")
+        self.assertIn('"-3 32768 3 0 4 3"', shown[0])
+        for frame, text in ((1, "CALLS 1"), (2, "CALLS 1"), (3, "CALLS 2"), (5, "CALLS 3"), (9, "CALLS 3")):
+            self.assertIn(text, shown[frame])
+
+    def test_a_missing_node_is_named(self):
+        with self.assertRaisesRegex(ProjectError, "No node of this name:: Nope"):
+            self.play('SCRIPT(Main) { };\nvoid _ready(Node *self) { $("Nope")->visible = false; }')
+
+    def test_mistakes_are_explained(self):
+        for text, message in (
+                ("SCRIPT(Main) { };\nvoid _proces(Node *self) { }", "_proces: the engine calls"),
+                ("SCRIPT(Main) { };\nvoid _process(void) { }", r"_process is void _process\(Node \*self\)"),
+                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int or an fx"),
+                ("typedef struct M { int a; } M;\nSCRIPT(M, .ready = x);", "the old way"),
+                ("int x;", "needs one SCRIPT")):
+            with self.assertRaisesRegex(ProjectError, message):
+                self.play(text)
+        with self.assertRaisesRegex(ProjectError, "main.c's name too"):
+            self.play("SCRIPT(Main) { };", "SCRIPT(Main) { };")
+
+
 class Disc(unittest.TestCase):
     def test_the_demo_builds_a_disc_without_warnings(self):
         log = []
@@ -162,6 +225,14 @@ class Disc(unittest.TestCase):
         self.assertFalse([line for line in log if "warning" in line])
         self.assertEqual(cue.parent, ROOT / "demo/build/moonrun")
         self.assertEqual(sorted(p.name for p in cue.parent.iterdir()), ["moonrun.cue", "moonrun.iso"])
+
+    def test_a_title_with_quotes_and_accents_builds(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", 'Niño "Ñandú"; $x')
+        cue = build.build(Project(folder / "game"), "saturn", quiet)
+        self.assertEqual(cue.name, "nino_nandu_x.cue")
+        self.assertIn(b"Nino Nandu x", cue.with_suffix(".iso").read_bytes()[:4096])
 
     def test_a_project_still_builds_after_its_folder_is_renamed(self):
         folder = Path(tempfile.mkdtemp())

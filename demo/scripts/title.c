@@ -1,11 +1,12 @@
 #include "project.h"
 
-typedef struct Title { int unused; } Title;
-
-static void
-title_process(Node *self)
+SCRIPT(Title)
 {
-	(void)self;
+};
+
+void
+_process(Node *self)
+{
 	if (is_action_just_pressed(ACTION_START)) {
 		change_scene(&scene_level);
 	}
@@ -14,10 +15,7 @@ title_process(Node *self)
 void
 title_on_blink(Node *self, Node *timer)
 {
-	Node *press = get_node(self, "Press");
+	Node *press = $("Press");
 
-	(void)timer;
 	press->visible = !press->visible;
 }
-
-SCRIPT(Title, .process = title_process);
