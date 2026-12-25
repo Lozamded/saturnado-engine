@@ -128,6 +128,23 @@ python3 saturnado.py sim demo --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # las pruebas del propio motor
 ```
 
+## Dibujar niveles en el editor
+
+Elige un TileMap en el árbol de la escena, después un tile en el inspector y una herramienta:
+
+| Herramienta | Tecla | |
+|---|---|---|
+| Paint (pintar) | T | el botón izquierdo pinta, el derecho borra |
+| Rectangle (rectángulo) | R | arrastra para rellenar un rectángulo; con el botón derecho, para vaciarlo |
+| Fill (rellenar) | G | cambia el tile en el que haces clic y todos los iguales que se tocan |
+| Pick (recoger) | I | toma el tile en el que haces clic, para pintar con él; Ctrl+clic hace lo mismo con cualquier otra herramienta |
+
+Escape deja la herramienta. El mapa crece solo hacia la derecha y hacia abajo mientras dibujas; el botón **Resize...** del
+inspector cambia cualquier lado. Un clic derecho en un tile del inspector lo hace sólido, o deja de serlo.
+
+Para colocar monedas, enemigos y demás, arrastra su escena desde la lista **Scenes** hasta la vista; mantén Ctrl para
+ajustar a 8 píxeles. Se añade junto a las otras de su tipo, o dentro del nodo simple elegido.
+
 ## Un proyecto
 
 | | |

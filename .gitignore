@@ -4,3 +4,8 @@ bios/
 __pycache__/
 /*.png
 .venv/
+
+
+#Agent (Private for safety)
+AGENTS.md
+Claude.md

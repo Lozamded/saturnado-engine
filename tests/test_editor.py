@@ -11,28 +11,28 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QMouseEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QDropEvent, QKeyEvent, QMouseEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 from saturnado_tools import nodes  # noqa: E402
 from saturnado_tools.build import build  # noqa: E402
 from saturnado_tools.compiler import Compiler  # noqa: E402
-from saturnado_tools.editor import Window  # noqa: E402
+from saturnado_tools.editor import ResizeMap, Window  # noqa: E402
 from saturnado_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
 from saturnado_tools.project import Project, ProjectError, new_project  # noqa: E402
 
 
-def mouse(view, kind, point, button=Qt.LeftButton):
+def mouse(view, kind, point, button=Qt.LeftButton, keys=Qt.NoModifier):
     """An event as the mouse would send it: PySide6's QtTest isn't in every distribution."""
     point = QPointF(point)
     held = Qt.NoButton if kind == QEvent.MouseButtonRelease else button
     changed = Qt.NoButton if kind == QEvent.MouseMove else button
-    QApplication.sendEvent(view, QMouseEvent(kind, point, view.mapToGlobal(point), changed, held, Qt.NoModifier))
+    QApplication.sendEvent(view, QMouseEvent(kind, point, view.mapToGlobal(point), changed, held, keys))
 
 
-def click(view, point, button=Qt.LeftButton):
-    mouse(view, QEvent.MouseButtonPress, point, button)
-    mouse(view, QEvent.MouseButtonRelease, point, button)
+def click(view, point, button=Qt.LeftButton, keys=Qt.NoModifier):
+    mouse(view, QEvent.MouseButtonPress, point, button, keys)
+    mouse(view, QEvent.MouseButtonRelease, point, button, keys)
 
 
 class Editor(unittest.TestCase):
@@ -129,11 +129,136 @@ class Editor(unittest.TestCase):
         view, document = self.window.viewport, self.window.document
         self.window.select(self.find("Ground"))
         self.window.tile = 2
-        self.window.paint_action.setChecked(True)
+        self.window.tools["paint"].setChecked(True)
         click(view, self.at(40, 40), Qt.LeftButton)
         self.assertEqual(document.node()["props"]["cells"][2][2], 2)
         click(view, self.at(40, 40), Qt.RightButton)
         self.assertEqual(document.node()["props"]["cells"][2][2], -1)
+
+    def ground(self, tool, tile=2):
+        """The Ground map (64 x 14, of 16 dots) with a tool on; returns a function that gives its cells."""
+        self.window.select(self.find("Ground"))
+        self.window.tile = tile
+        self.window.tools[tool].setChecked(True)
+        return self.window.document.cells
+
+    def drag(self, start, end, button=Qt.LeftButton):
+        view = self.window.viewport
+        mouse(view, QEvent.MouseButtonPress, self.at(*start), button)
+        mouse(view, QEvent.MouseMove, self.at(*end), button)
+        view.repaint()
+        mouse(view, QEvent.MouseButtonRelease, self.at(*end), button)
+
+    def test_a_fast_stroke_leaves_no_gaps(self):
+        cells = self.ground("paint")
+        self.drag((8, 8), (8 + 16 * 9, 8))
+        self.assertEqual(cells()[0][:11], [2] * 10 + [-1])
+        self.window.document.undo()
+        self.assertEqual(cells()[0][:11], [-1] * 11)
+
+    def test_rectangle(self):
+        cells = self.ground("rect")
+        self.drag((8 + 16 * 4, 8 + 16 * 3), (8 + 16 * 2, 8 + 16))         # from the far corner
+        self.assertEqual([row[1:6] for row in cells()[:5]], [[-1] * 5, *[[-1, 2, 2, 2, -1]] * 3, [-1] * 5])
+        self.drag((8 + 16 * 3, 8 + 16 * 2), (8 + 16 * 3, 8 + 16 * 2), Qt.RightButton)
+        self.assertEqual(cells()[2][1:6], [-1, 2, -1, 2, -1])
+        self.window.document.undo()
+        self.window.document.undo()
+        self.assertFalse(self.window.document.dirty)
+
+    def test_escape_drops_the_rectangle_then_the_tool(self):
+        cells, view = self.ground("rect"), self.window.viewport
+        before = json.dumps(cells())
+        escape = QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier)
+        mouse(view, QEvent.MouseButtonPress, self.at(8, 8))
+        mouse(view, QEvent.MouseMove, self.at(40, 40))
+        view.keyPressEvent(escape)
+        mouse(view, QEvent.MouseButtonRelease, self.at(40, 40))
+        self.assertEqual(json.dumps(cells()), before)
+        self.assertEqual(self.window.tool(), "rect")
+        view.keyPressEvent(escape)
+        self.assertIsNone(self.window.tool())
+
+    def test_a_rectangle_past_the_edges_grows_the_map_only_to_the_right_and_down(self):
+        cells = self.ground("rect")
+        self.drag((-40, 8 + 16 * 13), (8, 8 + 16 * 15))
+        self.assertEqual((len(cells()), len(cells()[0])), (16, 64))
+        self.assertEqual([row[:2] for row in cells()[13:]], [[2, 1], [2, -1], [2, -1]])
+        self.assertIn("64 x 16", self.window.fields["map_size"].text())
+
+    def test_fill_keeps_to_what_touches(self):
+        cells = self.ground("fill")
+        click(self.window.viewport, self.at(8, 8 + 16 * 12))     # the grass up to the first pit
+        self.assertEqual(cells()[12][13:19], [2, 2, -1, -1, 0, 0])
+        self.assertEqual(cells()[13][0], 1)
+        click(self.window.viewport, self.at(-20, 8))             # outside: nothing
+        self.window.document.undo()
+        self.assertFalse(self.window.document.dirty)
+
+    def test_pick(self):
+        self.ground("pick")
+        click(self.window.viewport, self.at(8, 8))               # no tile there
+        self.assertEqual((self.window.tile, self.window.tool()), (2, "pick"))
+        click(self.window.viewport, self.at(8, 8 + 16 * 13))
+        self.assertEqual((self.window.tile, self.window.tool()), (1, "paint"))
+        self.window.tools["fill"].setChecked(True)
+        click(self.window.viewport, self.at(8, 8 + 16 * 12), keys=Qt.ControlModifier)
+        self.assertEqual((self.window.tile, self.window.tool()), (0, "fill"))
+        self.assertFalse(self.window.document.dirty)
+
+    def test_resize(self):
+        cells = self.ground("paint")
+        old = json.loads(json.dumps(cells()))
+        dialog = ResizeMap(self.window.document)
+        dialog.columns.setValue(66)
+        dialog.rows.setValue(13)
+        dialog.right.setCurrentIndex(1)
+        new, cut = dialog.result_cells()
+        self.assertEqual(cut, sum(t >= 0 for t in old[13]))
+        self.assertIn("cuts off", dialog.note.text())
+        self.assertEqual(new, [[-1, -1, *row] for row in old[:13]])
+
+        def answer():       # the real dialog: PySide6 crashes if a method of its class is replaced
+            shown = self.app.activeModalWidget()
+            shown.columns.setValue(66)
+            shown.rows.setValue(13)
+            shown.right.setCurrentIndex(1)
+            shown.accept()
+        QTimer.singleShot(0, answer)
+        self.window.fields["map_size"].click()
+        self.assertEqual(cells(), new)
+        self.window.edit(self.window.document.undo)
+        self.assertEqual(cells(), old)
+
+    def test_a_tool_finds_the_only_map(self):
+        self.window.tools["paint"].setChecked(True)
+        self.assertIn("Choose which TileMap", self.window.statusBar().currentMessage())
+        self.window.document.selected = self.find("Sky")
+        self.window.edit(self.window.document.delete)
+        self.window.tool_off()
+        self.window.tools["paint"].setChecked(True)
+        self.assertEqual(self.window.document.node()["name"], "Ground")
+
+    def test_a_dropped_scene_joins_the_others_of_its_kind(self):
+        window, document = self.window, self.window.document
+        window.select(self.find("Ground"))
+        window.scene_drop("scenes/coin.scene", QPointF(101, 59), 8)
+        self.assertEqual(document.name_path(document.selected), "Coins/Coin")
+        self.assertEqual(document.node()["props"], {"x": 104, "y": 56})
+        document.selected = self.find("Walls")
+        window.scene_drop("scenes/crab.scene", QPointF(30.4, 20), 1)
+        self.assertEqual(document.name_path(document.selected), "Walls/Crab")
+        window.edit(document.undo)
+        window.edit(document.undo)
+        self.assertFalse(document.dirty)
+
+    def test_a_drop_on_the_view(self):
+        self.window.scenes.setCurrentRow(self.window.project.scene_paths().index("scenes/coin.scene"))
+        data = self.window.scenes.mimeData(self.window.scenes.selectedItems())
+        drop = QDropEvent(QPointF(self.at(50, 60)), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
+        self.window.viewport.dropEvent(drop)
+        self.app.processEvents()
+        self.assertEqual(self.window.document.node()["props"], {"x": 50, "y": 60})
 
     def test_rename_keeps_the_connections(self):
         document = self.window.document

@@ -12,6 +12,7 @@ VDP1_FRAMES = 442336 - 3552      # game2d.h: VDP1 VRAM for frames, less the font
 VDP2_TILES = 128 * 1024          # game2d.h: one map's tiles take up to a bank
 NODES_MAX = 256
 MAPS_MAX = 4
+MAPS_RAM_WARN = 500 * 1024
 PALETTES_256_MAX = 4
 
 
@@ -52,6 +53,7 @@ class Compiler:
         self.map_info = []
         self.sounds = {}
         self.scene_report = []
+        self.map_cells = {}
         self.warnings = []
         self.methods = set()
         self.signals = {name: i for i, name in enumerate(nodes.SIGNALS)}
@@ -211,6 +213,7 @@ class Compiler:
             lines += [f"static const ConnectionDef {name}_connections[] = {{", *wired, "};"]
         lines.append(f"const PackedScene scene_{name} = {{ {name}_nodes, {name + '_connections' if wired else 'NULL'}, "
                      f"{len(flat)}, {len(wired)} }};\n")
+        self.map_cells[path] = sum(self.map_info[m]["width"] * self.map_info[m]["height"] for m in map_nodes)
         self.scene_report.append((path, len(flat), sum(self.texture_info[t]["bytes"] for t in textures),
                                   len(map_nodes)))
         return lines
@@ -361,6 +364,11 @@ class Compiler:
         for path, _, used, _ in self.scene_report:
             if used > VDP1_FRAMES:
                 raise ProjectError(f"{path}: its textures take {used} bytes, and VDP1 VRAM has {VDP1_FRAMES}")
+        # Every map is in the program (4 bytes a tile, and 1 for the solid ones); libgame2d copies the scene's own.
+        ram = 5 * sum(m["width"] * m["height"] for m in self.map_info) + 4 * max(self.map_cells.values(), default=0)
+        if ram > MAPS_RAM_WARN:
+            self.warnings.append(f"the tile maps take about {ram // 1024} KB of the 1 MB of main RAM: smaller or "
+                                 "fewer maps leave room for the rest")
         wide = [t["path"] for t in self.texture_info if t["bits"] == 8]
         if len(wide) > PALETTES_256_MAX:
             self.warnings.append(f"{len(wide)} textures of 256 colours, and {PALETTES_256_MAX} can be loaded at once: "

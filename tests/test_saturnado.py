@@ -147,6 +147,14 @@ class Compile(unittest.TestCase):
         self.refused("coin.scene", lambda s: s["root"]["children"].append(
             {"name": "Again", "instance": "scenes/coin.scene"}), "contains itself")
 
+    def test_warns_of_maps_that_take_too_much_memory(self):
+        def huge(scene):
+            scene["root"]["children"][1]["props"]["cells"] = [[1] * 256 for _ in range(256)]
+        self.change("level.scene", huge)
+        compiler = Compiler(Project(self.folder), self.folder / "out")
+        compiler.compile()
+        self.assertIn("main RAM", " ".join(compiler.warnings))
+
     def test_refuses_a_fifth_tile_map(self):
         def more(scene):
             ground = scene["root"]["children"][1]

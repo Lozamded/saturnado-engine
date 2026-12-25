@@ -5,6 +5,8 @@ import json
 from . import nodes
 from .project import ProjectError
 
+MAP_SIDE_MAX = 256
+
 
 class Document:
     def __init__(self, project, path):
@@ -102,7 +104,32 @@ class Document:
     def add_type(self, type_name):
         self.add({"name": type_name, "type": type_name})
 
-    def add_instance(self, path):
+    def place_for(self, path):
+        """Where a scene dropped on the view goes: in the plain node chosen, else beside the others of its kind."""
+        node = self.node()
+        if self.selected and node.get("type") in ("Node", "Node2D"):
+            return self.selected
+        found = ()
+
+        def walk(node, where):
+            nonlocal found
+            for i, child in enumerate(node.get("children", [])):
+                if child.get("instance") == path:
+                    found = where
+                walk(child, where + (i,))
+        walk(self.scene["root"], ())
+        return found
+
+    def position(self, where):
+        """Where a node is on the scene, its parents' places added."""
+        x = y = 0.0
+        for depth in range(len(where) + 1):
+            above = self.resolved(self.node(where[:depth]))
+            x += float(nodes.value(above, "x"))
+            y += float(nodes.value(above, "y"))
+        return x, y
+
+    def add_instance(self, path, props=None):
         # Refused here and not at the build: the viewport would go round for ever.
         def uses(scene_path, seen=()):
             if scene_path == self.path or scene_path in seen:
@@ -117,7 +144,7 @@ class Document:
         if uses(path):
             raise ProjectError(f"{path} holds this scene: it can't go inside itself")
         name = path.rsplit("/", 1)[-1].removesuffix(".scene")
-        self.add({"name": name[:1].upper() + name[1:], "instance": path})
+        self.add({"name": name[:1].upper() + name[1:], "instance": path, **({"props": props} if props else {})})
 
     def delete(self):
         if not self.selected:
@@ -188,18 +215,53 @@ class Document:
         else:
             node.pop("script", None)
 
-    def paint(self, column, row, tile, key):
-        """Puts a tile (-1 none), growing the map to the right and down. True if it changed."""
-        cells = nodes.value(self.resolved(self.node()), "cells")
-        if column < 0 or row < 0 or column >= 256 or row >= 256:
+    # A TileMap's cells
+
+    def cells(self):
+        return nodes.value(self.resolved(self.node()), "cells")
+
+    def paint(self, spots, tile, key=None):
+        """Puts a tile (-1 none) at each (column, row), growing the map to the right and down. True if it changed."""
+        old = self.cells()
+        height, width = len(old), len(old[0]) if old else 0
+        spots = [(c, r) for c, r in spots if 0 <= c < MAP_SIDE_MAX and 0 <= r < MAP_SIDE_MAX
+                 and (tile >= 0 or (r < height and c < width))]
+        if not any(r >= height or c >= width or old[r][c] != tile for c, r in spots):
             return False
-        height, width = len(cells), len(cells[0]) if cells else 0
-        inside = row < height and column < width
-        if (inside and cells[row][column] == tile) or (not inside and tile < 0):
-            return False
-        width, height = max(width, column + 1), max(height, row + 1)
-        cells = [list(r) + [-1] * (width - len(r)) for r in cells]
+        width, height = max(width, *(c + 1 for c, _ in spots)), max(height, *(r + 1 for _, r in spots))
+        cells = [list(row) + [-1] * (width - len(row)) for row in old]
         cells += [[-1] * width for _ in range(height - len(cells))]
-        cells[row][column] = tile
+        for c, r in spots:
+            cells[r][c] = tile
         self.set_prop("cells", cells, key)
         return True
+
+    def fill(self, column, row, tile):
+        """Changes the tile there and those like it that touch it by a side. It stays inside the map."""
+        cells = self.cells()
+        if not (0 <= row < len(cells) and 0 <= column < len(cells[0])):
+            return False
+        old, seen, left = cells[row][column], {(column, row)}, [(column, row)]
+        while left:
+            c, r = left.pop()
+            for spot in ((c + 1, r), (c - 1, r), (c, r + 1), (c, r - 1)):
+                if (spot not in seen and 0 <= spot[1] < len(cells) and 0 <= spot[0] < len(cells[0])
+                        and cells[spot[1]][spot[0]] == old):
+                    seen.add(spot)
+                    left.append(spot)
+        return self.paint(seen, tile)
+
+    def resized(self, columns, rows, right=False, bottom=False):
+        """The cells at another size, and how many tiles that cuts off. right, bottom: what is there keeps to that side."""
+        old = self.cells()
+        left = columns - (len(old[0]) if old else 0) if right else 0
+        top = rows - len(old) if bottom else 0
+        new = [[-1] * columns for _ in range(rows)]
+        cut = 0
+        for r, line in enumerate(old):
+            for c, tile in enumerate(line):
+                if 0 <= r + top < rows and 0 <= c + left < columns:
+                    new[r + top][c + left] = tile
+                else:
+                    cut += tile >= 0
+        return new, cut

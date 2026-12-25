@@ -127,6 +127,23 @@ python3 saturnado.py sim demo --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # the engine's own tests
 ```
 
+## Draw levels in the editor
+
+Choose a TileMap in the scene tree, then a tile in the inspector and a tool:
+
+| Tool | Key | |
+|---|---|---|
+| Paint | T | left paints, right erases |
+| Rectangle | R | drag to fill a rectangle; with the right button, to empty it |
+| Fill | G | changes the tile clicked and all like it that touch it |
+| Pick | I | takes the tile clicked, to paint with it; Ctrl+click does the same with any other tool |
+
+Escape leaves the tool. A map grows by itself to the right and down as you draw; the inspector's **Resize...** button
+changes any side. A right click on a tile in the inspector makes it solid, or not.
+
+To place coins, enemies and the like, drag their scene from the **Scenes** list onto the view; hold Ctrl to snap to 8
+dots. It goes beside the others of its kind, or in the plain node chosen.
+
 ## A project
 
 | | |
