@@ -1,4 +1,5 @@
 """The editor: the scene's tree, its viewport, and the inspector of the node chosen."""
+import re
 import sys
 from pathlib import Path
 
@@ -477,12 +478,24 @@ class Window(QMainWindow):
         self.scenes.itemDoubleClicked.connect(lambda item: self.open(item.text()))
         self.scenes.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scenes.customContextMenuRequested.connect(self.scenes_menu)
-        self.dock("Scenes", self.scenes, Qt.LeftDockWidgetArea)
+        self.scripts, self.assets = QListWidget(), QListWidget()
+        self.files = QTabWidget()
+        self.files.addTab(self.scenes, "Scenes")
+        for title, files in (("Scripts", self.scripts), ("Assets", self.assets)):
+            files.setToolTip("Double click: opens it in its own program")
+            files.itemDoubleClicked.connect(lambda item: self.file_open(item.text()))
+            files.setContextMenuPolicy(Qt.CustomContextMenu)
+            files.customContextMenuRequested.connect(lambda point, files=files: self.files_menu(files, point))
+            self.files.addTab(files, title)
+        self.files.currentChanged.connect(self.files_fill)
+        self.dock("Files", self.files, Qt.LeftDockWidgetArea)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.currentItemChanged.connect(self.tree_selected)
         self.tree.itemChanged.connect(self.tree_renamed)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.tree_menu)
         self.dock("Scene tree", self.tree, Qt.LeftDockWidgetArea)
 
         self.inspector = QScrollArea()
@@ -498,7 +511,7 @@ class Window(QMainWindow):
         output = self.dock("Output", self.log, Qt.BottomDockWidgetArea)
         self.resizeDocks([output], [130], Qt.Vertical)
         self.actions_make()
-        self.scenes_fill()
+        self.files_fill()
         main, scenes = self.project.settings.get("main_scene"), self.project.scene_paths()
         if not scenes:
             raise ProjectError(f"{self.project.folder}: it has no scenes")
@@ -538,6 +551,7 @@ class Window(QMainWindow):
         bar.addWidget(add)
         action("Delete", lambda: self.edit(self.document.delete), "Del")
         action("Duplicate", lambda: self.edit(self.document.duplicate), "Ctrl+D")
+        action("Rename", self.rename_start, "F2", "Another name for the node chosen, or for the file if its list was clicked last")
         action("Up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up", "Before its sibling: drawn under it")
         action("Down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down", "After its sibling: drawn over it")
         bar.addSeparator()
@@ -659,11 +673,42 @@ class Window(QMainWindow):
             raise ProjectError("The build or the game is still running: wait for it, or close the emulator, first")
         return self.may_leave()
 
-    # Scenes
+    # Files
 
-    def scenes_fill(self):
-        self.scenes.clear()
-        self.scenes.addItems(self.project.scene_paths())
+    def files_fill(self, *_):
+        for files, paths in ((self.scenes, self.project.scene_paths()), (self.scripts, list(self.project.scripts)),
+                             (self.assets, self.project.asset_paths())):
+            if paths != [files.item(i).text() for i in range(files.count())]:
+                files.clear()
+                files.addItems(paths)
+
+    def file_open(self, path):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.folder / path)))
+
+    def files_menu(self, files, point):
+        item = files.itemAt(point)
+        if item:
+            path, menu = item.text(), QMenu(self)
+            menu.addAction("Open", lambda: self.file_open(path))
+            menu.addAction("Rename...", lambda: self.guard(lambda: self.file_rename(path)))
+            menu.exec(files.mapToGlobal(point))
+
+    def file_rename(self, path):
+        if self.process is not None:
+            raise ProjectError("The build or the game is still running: wait for it, or close the emulator, first")
+        name, ok = QInputDialog.getText(self, "Rename", f"New name for {path}:", text=Path(path).stem)
+        if not ok:
+            return
+        self.name_commit()
+        new, changed = self.project.rename_file(path, name)
+        if new == path:
+            return
+        self.document.file_renamed(path, new)
+        self.refresh()
+        for files in (self.scenes, self.scripts, self.assets):
+            for item in files.findItems(new, Qt.MatchExactly):
+                files.setCurrentItem(item)
+        self.log.appendPlainText(f"{path} is now {new}" + (f"; changed too: {', '.join(changed)}" if changed else ""))
 
     def scenes_menu(self, point):
         menu = QMenu(self)
@@ -671,6 +716,7 @@ class Window(QMainWindow):
         item = self.scenes.itemAt(point)
         if item:
             menu.addAction("Make it the main scene", lambda: self.guard(lambda: self.main_scene(item.text())))
+            menu.addAction("Rename...", lambda: self.guard(lambda: self.file_rename(item.text())))
         menu.exec(self.scenes.mapToGlobal(point))
 
     def scene_new(self):
@@ -682,7 +728,7 @@ class Window(QMainWindow):
         if (self.project.folder / path).exists():
             raise ProjectError(f"{path} exists already")
         self.project.save_scene(path, {"root": {"name": name.capitalize(), "type": "Node2D"}, "connections": []})
-        self.scenes_fill()
+        self.files_fill()
         self.open(path)
 
     def main_scene(self, path):
@@ -691,6 +737,8 @@ class Window(QMainWindow):
         self.log.appendPlainText(f"{path} is the main scene")
 
     def may_leave(self):
+        if self.document is not None:
+            self.name_commit()
         if self.document is None or not self.document.dirty:
             return True
         answer = QMessageBox.question(self, "Saturnado", f"Save {self.document.path}?",
@@ -709,6 +757,7 @@ class Window(QMainWindow):
         self.refresh()
 
     def save(self):
+        self.name_commit()
         self.document.save()
         self.update_title()
 
@@ -718,11 +767,13 @@ class Window(QMainWindow):
     # What is shown
 
     def edit(self, change):
+        self.name_commit()
         change()
         self.refresh()
 
     def refresh(self):
         self.project.reload_scripts()
+        self.files_fill()
         self.tree_fill()
         self.inspector_fill()
         self.signals_fill()
@@ -761,13 +812,54 @@ class Window(QMainWindow):
     def tree_renamed(self, item, _):
         if not self.filling:
             self.document.selected = tuple(item.data(0, Qt.UserRole))
-            self.document.rename(item.text(0))
-            # The tree can't be made again inside its own signal.
-            QTimer.singleShot(0, self.refresh)
+            self.rename(item.text(0))
+
+    def tree_menu(self, point):
+        item = self.tree.itemAt(point)
+        if item is None:
+            return
+        self.tree.setCurrentItem(item)
+        menu = QMenu(self)
+        menu.addAction("Rename", self.node_rename_start)
+        menu.addAction("Duplicate", lambda: self.guard(lambda: self.edit(self.document.duplicate)))
+        menu.addAction("Delete", lambda: self.guard(lambda: self.edit(self.document.delete)))
+        menu.exec(self.tree.viewport().mapToGlobal(point))
+
+    def rename_start(self):
+        for files in (self.scenes, self.scripts, self.assets):
+            if files.hasFocus() and files.currentItem():
+                return self.file_rename(files.currentItem().text())
+        self.node_rename_start()
+
+    def node_rename_start(self):
+        self.tree.setFocus()
+        self.tree.editItem(self.tree.currentItem())
+
+    def rename(self, name):
+        old = self.document.node()["name"]
+        self.document.rename(name)
+        new = self.document.node()["name"]
+        if new != old:
+            # Scripts find nodes by name, and get NULL for one that isn't there.
+            for path in self.project.scripts:
+                text = (self.project.folder / path).read_text(encoding="utf-8", errors="replace")
+                if re.search(rf'"(?:[^"\n]*/)?{re.escape(old)}(?:/[^"\n]*)?"', text):
+                    self.log.appendPlainText(f'{old} is now {new}, but {path} has "{old}" in it: change it there too '
+                                             "if it means this node")
+        # The tree and the inspector can't be made again inside their own signals.
+        QTimer.singleShot(0, self.refresh)
+
+    def name_commit(self):
+        """Takes the name typed in the inspector, if there is one not taken yet."""
+        field = self.fields.get("name")
+        if field is not None and field.isModified():
+            field.setModified(False)
+            self.rename(field.text())
 
     def select(self, where):
         if where == self.document.selected:
             return
+        self.name_commit()
         self.document.selected = where
         self.document.end_group()
         self.filling = True
@@ -820,10 +912,14 @@ class Window(QMainWindow):
         panel = QWidget()
         form = QFormLayout(panel)
         own = self.document.node()
-        title = f"<b>{node['name']}</b> &nbsp; {node['type']}"
+        title = f"<b>{node['type']}</b>"
         if "instance" in own:
             title += f"<br>instance of {own['instance']}"
         form.addRow(QLabel(title))
+        field = self.fields["name"] = QLineEdit(node["name"])
+        field.setToolTip("What scripts and signals call this node")
+        field.editingFinished.connect(self.name_commit)
+        form.addRow("name", field)
         for name, schema in nodes.properties(node["type"]).items():
             value = nodes.value(node, name)
             if schema["kind"] == "tiles":

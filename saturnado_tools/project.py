@@ -39,6 +39,13 @@ def plain_name(title):
     return name + "_game" if name in RESERVED else name    # the build has targets of its own with those names
 
 
+def symbol(path):
+    """scenes/coin.scene -> coin"""
+    name = Path(path).with_suffix("").as_posix().split("/", 1)[-1]
+    name = "".join(c if c.isalnum() and c.isascii() else "_" for c in name).lower()
+    return "_" + name if name[0].isdigit() else name
+
+
 def new_project(folder, title=None):
     folder = Path(folder)
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
@@ -136,6 +143,24 @@ class ScriptInfo:
                     self.prototypes[name] = f"{' '.join(before.split())} {name}({' '.join(inside.split()) or 'void'});"
 
 
+FILE_PROPS = {name for props in nodes.TYPES.values() for name, p in props.items() if p["kind"] in ("image", "wav")}
+
+
+def scene_renamed(scene, old, new):
+    """Changes a file's path wherever the scene's nodes have it. True if any did."""
+    found, stack = False, [scene["root"]]
+    while stack:
+        node = stack.pop()
+        props = node.get("props", {})
+        for holder, keys in ((node, ("instance", "script")), (props, FILE_PROPS & props.keys())):
+            for key in keys:
+                if holder.get(key) == old:
+                    holder[key] = new
+                    found = True
+        stack += node.get("children", [])
+    return found
+
+
 class Project:
     def __init__(self, folder):
         self.folder = Path(folder).resolve()
@@ -154,6 +179,52 @@ class Project:
 
     def scene_paths(self):
         return [p.relative_to(self.folder).as_posix() for p in sorted((self.folder / "scenes").rglob("*.scene"))]
+
+    def asset_paths(self):
+        return [p.relative_to(self.folder).as_posix() for p in sorted((self.folder / "assets").rglob("*"))
+                if p.suffix.lower() in (".png", ".wav")]
+
+    def rename_file(self, old, name):
+        """A scene, script, picture or sound gets another name in its folder, and what uses it follows.
+        Returns its new path and the other files changed."""
+        source = self.folder / old
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", plain_text(name.strip()))
+        if source.suffix in (".scene", ".c"):
+            name = name.lower().replace("-", "_")
+        if not name.strip("_-"):
+            raise ProjectError("The name needs a letter or a number, of the English alphabet")
+        target = source.with_name(name + source.suffix)
+        new = target.relative_to(self.folder).as_posix()
+        if new == old:
+            return old, []
+        if not source.is_file():
+            raise ProjectError(f"{old}: not found")
+        if target.exists() and not target.samefile(source):     # the same one where a and A are one letter
+            raise ProjectError(f"{new} exists already")
+        writes = {}     # all is read before anything changes: a scene that can't be read stops it here
+        for path in self.scene_paths():
+            scene = self.load_scene(path)
+            if scene_renamed(scene, old, new):
+                writes[new if path == old else path] = scene_text(scene)
+        if source.suffix == ".scene":
+            for path in self.scene_paths():
+                if path != old and symbol(path) == symbol(new):
+                    raise ProjectError(f"{path} has the same name in C, scene_{symbol(new)}")
+            for file in sorted((self.folder / "scripts").rglob("*.[ch]")):
+                text = file.read_bytes().decode("utf-8")
+                changed = re.sub(rf"\bscene_{symbol(old)}\b", f"scene_{symbol(new)}", text)
+                if changed != text:
+                    writes[file.relative_to(self.folder).as_posix()] = changed
+        source.rename(target)
+        for path, text in writes.items():
+            (self.folder / path).write_bytes(text.encode("utf-8"))
+        changed = list(writes)
+        if self.settings.get("main_scene") == old:
+            self.settings["main_scene"] = new
+            self.save_settings()
+            changed.append(PROJECT_FILE)
+        self.reload_scripts()
+        return new, changed
 
     def load_scene(self, path):
         return read_json(self.folder / path)

@@ -7,20 +7,44 @@ los nodos y los nodos se comunican con señales. Tiene su propio editor de escri
 Funciona sobre libgame2d, de [Janus](https://github.com/cheviman/saturn-fullset). La demo, *Moon Run*, se ha jugado en un
 emulador y en una Saturn real con un SAROO.
 
-## Compilar el juego de demostración
+## Iniciar el motor
 
 Estos pasos son para Linux en un PC de 64 bits, el único sistema en el que se ha probado Saturnado. Ejecuta todos los
-comandos desde esta carpeta, la que contiene `saturnado.py`.
+comandos desde esta carpeta, la que contiene `saturnado.py`. Para los demás, consulta
+[macOS y Windows](#macos-y-windows).
 
 **1. Instala los programas necesarios** (Debian, Ubuntu y similares):
 
 ```
-sudo apt install git curl xz-utils gcc cmake ninja-build python3 python3-pil python3-pyside6.qtwidgets
+sudo apt install git curl xz-utils gcc python3 python3-venv
 ```
 
-Si tu sistema no tiene un paquete de PySide6, usa un [entorno virtual](#otros-sistemas-o-un-entorno-virtual).
+**2. Crea un entorno virtual**, que mantiene los paquetes de Python de este proyecto separados de los del sistema:
 
-**2. Descarga el compilador para Saturn**, el paquete Janus 0.1.0 (una descarga de 102 MB):
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+> **Nota:** algunos sistemas no lo necesitan. Debian, Ubuntu y similares tienen sus propios paquetes, así que en ellos
+> puedes saltarte este paso y ejecutar `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets`.
+
+**3. Inícialo:**
+
+```
+python3 saturnado.py
+```
+
+Esto abre el gestor de proyectos. La primera vez, la demo ya está en la lista: elígela y pulsa **Open** para verla en el
+editor, o crea tu propio proyecto con **New project...**. Para compilar y jugar, descarga también el compilador para Saturn,
+en la sección siguiente.
+
+En cada terminal nueva, ejecuta otra vez `source .venv/bin/activate` antes de los comandos de esta página.
+
+## Compilar el juego de demostración
+
+**1. Descarga el compilador para Saturn**, el paquete Janus 0.1.0 (una descarga de 102 MB). Solo se hace una vez:
 
 ```
 mkdir -p .tools
@@ -30,30 +54,19 @@ tar -xf .tools/janus.tar.xz -C .tools
 mv .tools/janus-0.1.0-linux-x64 .tools/janus
 ```
 
-**3. Compila el disco:**
+**2. Compila el disco:** pulsa **F7** en el editor con la demo abierta, o ejecuta:
 
 ```
-python3 saturnado.py build demo
+python3 saturnado.py build demos/moonrun
 ```
 
-El disco terminado queda en `demo/build/moonrun/`: `moonrun.cue` y `moonrun.iso`. Mantén los dos archivos juntos.
-Puedes borrar `demo/build/` cuando quieras: la siguiente compilación lo vuelve a crear.
+El disco terminado queda en `demos/moonrun/build/moonrun/`: `moonrun.cue` y `moonrun.iso`. Mantén los dos archivos juntos.
+Puedes borrar `demos/moonrun/build/` cuando quieras: la siguiente compilación lo vuelve a crear.
 
-## Otros sistemas, o un entorno virtual
+## macOS y Windows
 
-Un entorno virtual mantiene los paquetes de Python de este proyecto separados de los del sistema. En Linux es opcional:
-sustituye a los paquetes del paso 1, salvo `git`, `curl`, `xz-utils`, `gcc` y `python3`; el paso 2 es el mismo. En macOS y
-Windows es la forma de instalarlos. Si usas uno, ejecuta todos los comandos de esta página con su Python, en lugar de
-`python3`.
-
-**Linux**
-
-```
-sudo apt install python3-venv
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python saturnado.py
-```
+Estos pasos crean el entorno virtual, descargan el compilador para Saturn e inician el motor. En los demás comandos de esta
+página, usa el Python del entorno como aquí, en lugar de `python3`.
 
 **macOS** (sin probar todavía)
 
@@ -85,27 +98,23 @@ Rename-Item .tools\janus-0.1.0-windows-x64 janus
 
 ## Jugar
 
-**En una Saturn real con un SAROO.** Copia la carpeta `demo/build/moonrun` completa dentro de la carpeta `ISO` de la
+**En una Saturn real con un SAROO.** Copia la carpeta `demos/moonrun/build/moonrun` completa dentro de la carpeta `ISO` de la
 tarjeta SD, de modo que la tarjeta tenga `ISO/moonrun/moonrun.cue` e `ISO/moonrun/moonrun.iso`.
 
-**En tu propio emulador.** Abre `demo/build/moonrun/moonrun.cue`.
+**En tu propio emulador.** Abre `demos/moonrun/build/moonrun/moonrun.cue`.
 
 **En el emulador incluido con Janus.** Pon una BIOS extraída de tu propia Saturn en `bios/saturn_bios.bin`, o indica la
 ruta del archivo en `SATURNADO_BIOS`, y luego ejecuta:
 
 ```
-python3 saturnado.py run demo
+python3 saturnado.py run demos/moonrun
 ```
 
 **Controles de Moon Run:** izquierda y derecha para caminar, A, B o C para saltar, Start para empezar.
 
 ## Crear tu propio juego
 
-```
-python3 saturnado.py
-```
-
-Esto abre el gestor de proyectos: crea un proyecto nuevo o elige uno para abrirlo en el editor. Allí, **F7** compila el
+En el gestor de proyectos, **New project...** crea un proyecto vacío y lo abre en el editor. Allí, **F7** compila el
 disco y **F5** lo compila y lo ejecuta. El menú **Project** del editor crea proyectos nuevos y cambia de uno a otro.
 "Remove from list" (quitar de la lista) nunca borra los archivos de un proyecto.
 
@@ -124,9 +133,22 @@ Janus junto a esta carpeta, o su ruta en `SATURNADO_JANUS_SOURCE`:
 
 ```
 git clone https://github.com/cheviman/saturn-fullset ../saturn-fullset
-python3 saturnado.py sim demo --frames 90 --png frame.png
+python3 saturnado.py sim demos/moonrun --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # las pruebas del propio motor
 ```
+
+## Poner nombre a los nodos
+
+Un nodo nuevo se llama como su tipo. Para darle un nombre propio, elígelo y escríbelo en **name**, arriba en el inspector,
+o pulsa **F2**. Las señales siguen al nombre nuevo; los scripts que buscan el anterior, como `$("Sprite")`, aparecen en el
+panel Output para que los cambies.
+
+## Renombrar archivos
+
+Las pestañas **Scenes**, **Scripts** y **Assets** muestran los archivos del proyecto. Para renombrar uno, haz clic derecho y
+elige **Rename...**, o selecciónalo y pulsa **F2**. Las escenas que lo usan siguen al nombre nuevo, igual que la escena
+principal y cada `scene_nombre` de los scripts. Hazlo aquí y no en el gestor de archivos, que deja las escenas con el nombre
+anterior. No se puede deshacer: vuelve a ponerle el nombre de antes.
 
 ## Dibujar niveles en el editor
 

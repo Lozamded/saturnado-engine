@@ -7,20 +7,44 @@ nodes talk by signals. It has its own desktop editor, and scripts are written in
 [Janus](https://github.com/cheviman/saturn-fullset). The demo, *Moon Run*, has been played on an emulator and on a real
 Saturn with a SAROO.
 
-## Build the demo game
+## Start the engine
 
 These steps are for Linux on a 64-bit PC, the only system Saturnado has been tried on. Run every command from this
-folder, the one with `saturnado.py`.
+folder, the one with `saturnado.py`. For the others, see
+[macOS and Windows](#macos-and-windows).
 
 **1. Install the programs it needs** (Debian, Ubuntu and similar):
 
 ```
-sudo apt install git curl xz-utils gcc cmake ninja-build python3 python3-pil python3-pyside6.qtwidgets
+sudo apt install git curl xz-utils gcc python3 python3-venv
 ```
 
-If your system has no PySide6 package, use a [virtual environment](#other-systems-or-a-virtual-environment).
+**2. Make a virtual environment**, which keeps the Python packages of this project apart from the system's:
 
-**2. Get the Saturn compiler**, the Janus 0.1.0 package (a 102 MB download):
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+> **Note:** some systems don't need it. Debian, Ubuntu and similar have these packages of their own, so there you can skip
+> this step and run `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets` instead.
+
+**3. Start it:**
+
+```
+python3 saturnado.py
+```
+
+This opens the project manager. The first time, the demo is already in its list: choose it and press **Open** to see it in
+the editor, or make a project of your own with **New project...**. To build and play games, get the Saturn compiler too, in
+the next section.
+
+In each new terminal, run `source .venv/bin/activate` again before the commands of this page.
+
+## Build the demo game
+
+**1. Get the Saturn compiler**, the Janus 0.1.0 package (a 102 MB download). This is done only once:
 
 ```
 mkdir -p .tools
@@ -30,29 +54,19 @@ tar -xf .tools/janus.tar.xz -C .tools
 mv .tools/janus-0.1.0-linux-x64 .tools/janus
 ```
 
-**3. Build the disc:**
+**2. Build the disc:** press **F7** in the editor with the demo open, or run:
 
 ```
-python3 saturnado.py build demo
+python3 saturnado.py build demos/moonrun
 ```
 
-The finished disc is in `demo/build/moonrun/`: `moonrun.cue` and `moonrun.iso`. Keep the two files together.
-`demo/build/` can be deleted at any time: the next build makes it again.
+The finished disc is in `demos/moonrun/build/moonrun/`: `moonrun.cue` and `moonrun.iso`. Keep the two files together.
+`demos/moonrun/build/` can be deleted at any time: the next build makes it again.
 
-## Other systems, or a virtual environment
+## macOS and Windows
 
-A virtual environment keeps the Python packages of this project apart from the system's. It is optional on Linux, where it
-replaces the packages of step 1 but `git`, `curl`, `xz-utils`, `gcc` and `python3`; step 2 is the same. On macOS and Windows
-it is the way to install them. Inside one, use its Python in every command of this page, in place of `python3`.
-
-**Linux**
-
-```
-sudo apt install python3-venv
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python saturnado.py
-```
+These steps make the virtual environment, get the Saturn compiler and start the engine. In the other commands of this page,
+use the environment's Python as here, in place of `python3`.
 
 **macOS** (not tried yet)
 
@@ -84,27 +98,23 @@ Rename-Item .tools\janus-0.1.0-windows-x64 janus
 
 ## Play it
 
-**On a real Saturn with a SAROO.** Copy the whole `demo/build/moonrun` folder into the `ISO` folder of the SD card, so
+**On a real Saturn with a SAROO.** Copy the whole `demos/moonrun/build/moonrun` folder into the `ISO` folder of the SD card, so
 that the card has `ISO/moonrun/moonrun.cue` and `ISO/moonrun/moonrun.iso`.
 
-**On your own emulator.** Open `demo/build/moonrun/moonrun.cue`.
+**On your own emulator.** Open `demos/moonrun/build/moonrun/moonrun.cue`.
 
 **On the emulator that comes with Janus.** Put a BIOS dumped from your own Saturn at `bios/saturn_bios.bin`, or name its
 file in `SATURNADO_BIOS`, then:
 
 ```
-python3 saturnado.py run demo
+python3 saturnado.py run demos/moonrun
 ```
 
 **Controls in Moon Run:** left and right to walk, A, B or C to jump, Start to begin.
 
 ## Make your own game
 
-```
-python3 saturnado.py
-```
-
-This opens the project manager: make a new project, or choose one to open it in the editor. There, **F7** builds the disc
+In the project manager, **New project...** makes an empty project and opens it in the editor. There, **F7** builds the disc
 and **F5** builds and plays it. The editor's **Project** menu makes new projects and changes to another one.
 "Remove from list" never deletes a project's files.
 
@@ -123,9 +133,22 @@ folder, or their path in `SATURNADO_JANUS_SOURCE`:
 
 ```
 git clone https://github.com/cheviman/saturn-fullset ../saturn-fullset
-python3 saturnado.py sim demo --frames 90 --png frame.png
+python3 saturnado.py sim demos/moonrun --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # the engine's own tests
 ```
+
+## Name the nodes
+
+A new node is called as its type. To give it a name of its own, choose it and write it in **name**, at the top of the
+inspector, or press **F2**. Signals follow the new name; scripts that look for the old one, as `$("Sprite")`, are listed in
+the Output panel for you to change.
+
+## Rename files
+
+The **Scenes**, **Scripts** and **Assets** tabs list the project's files. To rename one, right click it and choose
+**Rename...**, or click it and press **F2**. The scenes that use it follow the new name, and so do the main scene and each
+`scene_name` in the scripts. Rename them here and not in the file manager, which leaves the scenes with the old name. There is
+no undo for it: rename it back.
 
 ## Draw levels in the editor
 

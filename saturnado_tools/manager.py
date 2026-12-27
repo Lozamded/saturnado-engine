@@ -29,7 +29,7 @@ class ProjectList:
             self.folders = [Path(f) for f in data["projects"]]
             self.location = Path(data["location"])
         except (OSError, ValueError, KeyError, TypeError):    # the first time, or a damaged file: begin again
-            self.folders = [ROOT / "demo"] if (ROOT / "demo" / PROJECT_FILE).is_file() else []
+            self.folders = [ROOT / "demos/moonrun"] if (ROOT / "demos/moonrun" / PROJECT_FILE).is_file() else []
             self.location = Path.home() / "Saturnado"
 
     def save(self):

@@ -3,7 +3,7 @@ import copy
 import json
 
 from . import nodes
-from .project import ProjectError
+from .project import ProjectError, scene_renamed
 
 MAP_SIDE_MAX = 256
 
@@ -27,6 +27,17 @@ class Document:
         self.project.save_scene(self.path, self.scene)
         self.saved = json.dumps(self.scene)
         self._last_key = None
+
+    def file_renamed(self, old, new):
+        """After Project.rename_file: the open scene, unsaved changes and undo included, knows the new path."""
+        def follow(text):
+            scene = json.loads(text)
+            return json.dumps(scene) if scene_renamed(scene, old, new) else text
+        self.path = new if self.path == old else self.path
+        scene_renamed(self.scene, old, new)
+        self.saved = follow(self.saved)
+        for steps in (self.undos, self.redos):
+            steps[:] = [(follow(text), selected) for text, selected in steps]
 
     # Undo keeps whole scenes: they are small.
 

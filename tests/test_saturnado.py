@@ -32,7 +32,7 @@ class Demo(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.project = Project(ROOT / "demo")
+        cls.project = Project(ROOT / "demos/moonrun")
         cls.program = build.build(cls.project, "host", quiet)
 
     def play(self, frames, inputs=""):
@@ -56,7 +56,7 @@ class Demo(unittest.TestCase):
     def sounds(self, lines):
         """The WAVs played, in order: the trace names a sound by its load, and a load by its length."""
         lengths, loaded, played = {}, {}, []
-        for path in (ROOT / "demo/assets").glob("*.wav"):
+        for path in (ROOT / "demos/moonrun/assets").glob("*.wav"):
             with wave.open(str(path)) as f:
                 lengths[f.getnframes()] = path.stem
         for line in lines:
@@ -106,7 +106,7 @@ class Compile(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.folder)
-        shutil.copytree(ROOT / "demo", self.folder / "game", ignore=shutil.ignore_patterns("build"))
+        shutil.copytree(ROOT / "demos/moonrun", self.folder / "game", ignore=shutil.ignore_patterns("build"))
         self.folder /= "game"
 
     def change(self, scene, function):
@@ -228,10 +228,10 @@ void _exit_tree(Node *self) { other_help(self, 1); }
 class Disc(unittest.TestCase):
     def test_the_demo_builds_a_disc_without_warnings(self):
         log = []
-        cue = build.build(Project(ROOT / "demo"), "saturn", log.append)
+        cue = build.build(Project(ROOT / "demos/moonrun"), "saturn", log.append)
         self.assertTrue(cue.with_suffix(".iso").stat().st_size > 100000)
         self.assertFalse([line for line in log if "warning" in line])
-        self.assertEqual(cue.parent, ROOT / "demo/build/moonrun")
+        self.assertEqual(cue.parent, ROOT / "demos/moonrun/build/moonrun")
         self.assertEqual(sorted(p.name for p in cue.parent.iterdir()), ["moonrun.cue", "moonrun.iso"])
 
     def test_a_title_with_quotes_and_accents_builds(self):
@@ -245,7 +245,7 @@ class Disc(unittest.TestCase):
     def test_a_project_still_builds_after_its_folder_is_renamed(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
-        shutil.copytree(ROOT / "demo", folder / "before", ignore=shutil.ignore_patterns("build"))
+        shutil.copytree(ROOT / "demos/moonrun", folder / "before", ignore=shutil.ignore_patterns("build"))
         build.build(Project(folder / "before"), "saturn", quiet)
         (folder / "before").rename(folder / "after")
         cue = build.build(Project(folder / "after"), "saturn", quiet)

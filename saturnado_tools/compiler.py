@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import nodes
-from .project import CALLBACKS, IDENTIFIER, ProjectError
+from .project import CALLBACKS, IDENTIFIER, ProjectError, symbol
 
 VDP1_FRAMES = 442336 - 3552      # game2d.h: VDP1 VRAM for frames, less the font
 VDP2_TILES = 128 * 1024          # game2d.h: one map's tiles take up to a bank
@@ -28,13 +28,6 @@ def c_color(rgb):
 
 def fixed(value):
     return int(round(float(value) * 65536))
-
-
-def symbol(path):
-    """scenes/coin.scene -> coin"""
-    name = Path(path).with_suffix("").as_posix().split("/", 1)[-1]
-    name = "".join(c if c.isalnum() and c.isascii() else "_" for c in name).lower()
-    return "_" + name if name[0].isdigit() else name
 
 
 def write_if_changed(path, data):

@@ -41,7 +41,7 @@ class Editor(unittest.TestCase):
         self.temporary = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.temporary)
         self.folder = self.temporary / "game"
-        shutil.copytree(ROOT / "demo", self.folder, ignore=shutil.ignore_patterns("build"))
+        shutil.copytree(ROOT / "demos/moonrun", self.folder, ignore=shutil.ignore_patterns("build"))
         self.window = Window(self.folder)
         self.window.show()
         self.window.open("scenes/level.scene")
@@ -268,6 +268,77 @@ class Editor(unittest.TestCase):
         document.delete()
         self.assertNotIn("Flag", [c["from"] for c in document.scene["connections"]])
 
+    def test_the_inspector_renames(self):
+        window, document = self.window, self.window.document
+        window.select(self.find("Goal"))
+        self.assertEqual(window.fields["name"].text(), "Goal")
+
+        def type_name(text):
+            window.fields["name"].setText(text)
+            window.fields["name"].setModified(True)
+        type_name("Flag")
+        window.fields["name"].editingFinished.emit()
+        self.app.processEvents()
+        self.assertEqual(document.node()["name"], "Flag")
+        self.assertEqual(window.tree.currentItem().text(0), "Flag")
+        self.assertIn("Flag", [c["from"] for c in document.scene["connections"]])
+        where = document.selected
+        type_name("Finish")                 # and another node is chosen before Enter
+        window.select(())
+        self.app.processEvents()
+        self.assertEqual(document.node(where)["name"], "Finish")
+        self.assertEqual(document.selected, ())
+        window.select(where)
+        type_name("End")
+        window.save()                       # or it is saved
+        self.assertIn('"End"', (self.folder / "scenes/level.scene").read_text())
+
+    def test_a_rename_tells_of_the_scripts_that_use_the_name(self):
+        self.window.open("scenes/player.scene")
+        self.window.select(self.find("Sprite"))
+        self.window.rename("Picture")
+        self.assertIn('scripts/player.c has "Sprite"', self.window.log.toPlainText())
+
+    def file_rename(self, path, name):
+        with mock.patch("saturnado_tools.editor.QInputDialog.getText", return_value=(name, True)):
+            self.window.file_rename(path)
+
+    def test_renamed_files_are_followed_everywhere(self):
+        window, document = self.window, self.window.document
+        document.selected = self.find("Goal")
+        window.edit(lambda: document.set_prop("x", 77))         # not saved
+        for path, name in (("scenes/level.scene", "Moon Base"), ("scenes/spark.scene", "flash"),
+                           ("scenes/title.scene", "start"), ("scenes/coin.scene", "gem"),
+                           ("scripts/player.c", "hero"), ("assets/tiles.png", "Ground-1"),
+                           ("assets/player.png", "hero"), ("assets/jump.wav", "hop")):
+            self.file_rename(path, name)
+        self.assertEqual(document.path, "scenes/moon_base.scene")
+        self.assertTrue(document.dirty)
+        saved = (self.folder / "scenes/moon_base.scene").read_text()
+        self.assertNotIn('"x": 77', saved)                      # what wasn't saved still isn't
+        self.assertIn("scenes/gem.scene", saved)
+        window.edit(document.undo)                              # and undo doesn't bring the old paths back
+        self.assertFalse(document.dirty)
+        self.assertNotIn("scenes/coin.scene", json.dumps(document.scene))
+        self.assertIn("assets/Ground-1.png", [window.assets.item(i).text() for i in range(window.assets.count())])
+        project = Project(self.folder)
+        self.assertEqual(project.settings["main_scene"], "scenes/start.scene")
+        self.assertIn("&scene_flash", (self.folder / "scripts/coin.c").read_text())
+        old = ("coin.scene", "level.scene", "player.c", "tiles.png", "player.png", "jump.wav")
+        for path in project.scene_paths():
+            text = (self.folder / path).read_text()
+            self.assertFalse([name for name in old if f"/{name}" in text], path)
+        build(project, "host", lambda _: None)
+
+    def test_a_rename_never_overwrites(self):
+        before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
+        for path, name, why in (("scenes/coin.scene", "crab", "exists already"), ("assets/coin.png", "flag", "exists"),
+                                ("scripts/coin.c", " ", "needs a letter"), ("assets/coin.png", "../..", "needs a letter")):
+            with self.assertRaisesRegex(ProjectError, why):
+                self.file_rename(path, name)
+        self.file_rename("scenes/coin.scene", "Coin")           # the same name
+        self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()})
+
     def test_a_scene_cannot_go_inside_itself(self):
         self.window.open("scenes/coin.scene")
         with self.assertRaises(ProjectError):
@@ -377,7 +448,7 @@ class Projects(unittest.TestCase):
     def test_a_damaged_list_starts_again(self):
         self.config.parent.mkdir()
         self.config.write_text("[1")
-        self.assertEqual(ProjectList(self.config).folders, [ROOT / "demo"])
+        self.assertEqual(ProjectList(self.config).folders, [ROOT / "demos/moonrun"])
 
 
 if __name__ == "__main__":
