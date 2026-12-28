@@ -12,6 +12,7 @@ VDP1_FRAMES = 442336 - 3552      # game2d.h: VDP1 VRAM for frames, less the font
 VDP2_TILES = 128 * 1024          # game2d.h: one map's tiles take up to a bank
 NODES_MAX = 256
 MAPS_MAX = 4
+LINE_MAPS = 2       # the first ones have line scroll
 MAPS_RAM_WARN = 500 * 1024
 PALETTES_256_MAX = 4
 
@@ -48,6 +49,7 @@ class Compiler:
         self.scene_report = []
         self.map_cells = {}
         self.warnings = []
+        self.apart = []             # the scene's warnings of bands that can't share a map
         self.methods = set()
         self.signals = {name: i for i, name in enumerate(nodes.SIGNALS)}
         custom = sorted({s for info in project.scripts.values() for s in info.signals})
@@ -74,7 +76,7 @@ class Compiler:
     @staticmethod
     def _colors(image):
         """The colours the Saturn sees: 5 bits a channel, the transparent dots aside."""
-        return {(r >> 3, g >> 3, b >> 3) for _, (r, g, b, a) in image.getcolors(1 << 24) if a >= 128}
+        return {(r >> 3, g >> 3, b >> 3) for _, (r, g, b, a) in image.getcolors(image.width * image.height) if a >= 128}
 
     def texture(self, path, w, h, where):
         key = (path, w, h)
@@ -106,10 +108,15 @@ class Compiler:
         if any(len(row) != width for row in cells):
             raise ProjectError(f"{where}: its rows differ in length")
         solid = set(nodes.value(node, "solid_tiles"))
-        key = json.dumps([tileset, size, cells, sorted(solid)])
+        band = node.get("band")             # only this strip of it: [way, start, end]
+        key = json.dumps([tileset, size, cells, sorted(solid), band])
         if key in self.maps:
             return self.maps[key]
         image = self._image(tileset, where)
+        if node.get("whole"):               # a Parallax2D's picture: its last tiles may be part empty
+            filled = Image.new("RGBA", (-(-image.width // size) * size, -(-image.height // size) * size))
+            filled.paste(image)
+            image = filled
         columns, rows = image.width // size, image.height // size
         picture = Image.new("RGBA", (width * size, len(cells) * size))
         used = {}
@@ -117,12 +124,22 @@ class Compiler:
             for x, tile in enumerate(row):
                 if tile < 0:
                     continue
+                if band:
+                    at = (y if band[0] == "horizontal" else x) * size
+                    if at >= band[2] or at + size <= band[1]:
+                        continue
                 if tile >= columns * rows:
                     raise ProjectError(f"{where}: tile {tile} at {x},{y}: {tileset} has {columns * rows}")
                 if tile not in used:
                     left, top = tile % columns * size, tile // columns * size
                     used[tile] = image.crop((left, top, left + size, top + size))
                 picture.paste(used[tile], (x * size, y * size))
+        if band:
+            _, start, end = band
+            box = (0, start, picture.width, end) if band[0] == "horizontal" else (start, 0, end, picture.height)
+            strip = Image.new("RGBA", picture.size)
+            strip.paste(picture.crop(box), box[:2])
+            picture = strip
         few = all(len(self._colors(t)) <= 15 for t in used.values())
         if len(used) * size * size * (4 if few else 8) // 8 > VDP2_TILES:
             raise ProjectError(f"{where}: its tiles don't fit in a VDP2 bank (128 KB)")
@@ -133,7 +150,9 @@ class Compiler:
         picture.save(png, "PNG")
         write_if_changed(self.out / f"{name}.png", png.getvalue())
         self.map_info.append(dict(
-            name=name, size=size, width=width, height=len(cells), bits=4 if few else 8, tiles=len(used),
+            name=name, size=size, width=width, height=len(cells),
+            used_width=max((x + 1 for row in cells for x, t in enumerate(row) if t >= 0), default=0),
+            used_height=max((y + 1 for y, row in enumerate(cells) if max(row) >= 0), default=0), bits=4 if few else 8, tiles=len(used),
             solid=[int(t in solid) for row in cells for t in row] if solid else None))
         return index
 
@@ -151,8 +170,9 @@ class Compiler:
         name = symbol(path)
         flat, index, scripts, lines, tables = [], {}, {}, [], []
         textures, map_nodes = set(), []
+        self.apart = []
 
-        def walk(node, parent, where):
+        def walk(node, parent, where, far=False, canvas=False):
             shown = f"{path}: {where}"
             if node.get("type") not in nodes.TYPES:
                 raise ProjectError(f"{shown}: {node.get('type')!r} is not a node type")
@@ -166,19 +186,35 @@ class Compiler:
                     raise ProjectError(f"{shown}: a {node['type']} has no {prop!r}")
             for prop, schema in known.items():
                 value = nodes.value(node, prop)
-                if "min" in schema and not (isinstance(value, int) and schema["min"] <= value <= schema["max"]):
+                number_kinds = (int, float) if schema["kind"] == "fixed" else int
+                if "min" in schema and not (isinstance(value, number_kinds) and schema["min"] <= value <= schema["max"]):
                     raise ProjectError(f"{shown}: {prop} is {value!r}, not {schema['min']} to {schema['max']}")
+            far = far or node["type"] == "Parallax2D"
+            canvas = canvas or node["type"] == "CanvasLayer"
+            if canvas and node["type"] == "Parallax2D":
+                self.warnings.append(f"{shown}: a CanvasLayer keeps still what is in it, so this only moves by its autoscroll: "
+                                     "take it out of there to follow the camera")
+            if far and node["type"] == "TileMap" and nodes.value(node, "solid_tiles"):
+                self.warnings.append(f"{shown}: its solid tiles stay where they are in the level, not where the Parallax2D "
+                                     "above shows them")
+            under = []
+            if node["type"] == "Parallax2D" and nodes.value(node, "texture"):
+                under = self._picture_maps(node, shown, len(map_nodes))
+            elif node["type"] == "Parallax2D" and nodes.value(node, "bands"):
+                self.warnings.append(f"{shown}: it has bands and no texture to cut: they do nothing")
             number = index[where] = len(flat)
             scripts[where] = node.get("script")
             flat.append(self._node(node, parent, f"{name}_{number}", shown, tables, textures, map_nodes))
-            for child in node.get("children", []):
-                walk(child, number, child["name"] if where == "." else f"{where}/{child['name']}")
+            for child in under + node.get("children", []):
+                walk(child, number, child["name"] if where == "." else f"{where}/{child['name']}", far, canvas)
 
         walk(root, -1, ".")
         if len(flat) > NODES_MAX:
             raise ProjectError(f"{path}: {len(flat)} nodes, and the engine holds {NODES_MAX}")
         if len(map_nodes) > MAPS_MAX:
-            raise ProjectError(f"{path}: {len(map_nodes)} TileMaps, and the VDP2 has {MAPS_MAX} planes")
+            raise ProjectError("\n".join([
+                f"{path}: it needs {len(map_nodes)} tile maps, and the Saturn has {MAPS_MAX}: each TileMap takes one, and so "
+                "does each Parallax2D with a texture", *self.apart]))
         if len(set(map_nodes)) != len(map_nodes):
             raise ProjectError(f"{path}: two identical TileMaps: a plane is drawn once a frame")
 
@@ -211,6 +247,42 @@ class Compiler:
                                   len(map_nodes)))
         return lines
 
+    def _picture_maps(self, node, where, maps_before):
+        image = self._image(nodes.value(node, "texture"), where)
+        for way, side in (("x", image.width), ("y", image.height)):
+            if nodes.value(node, f"repeat_{way}") and side % 8:
+                raise ProjectError(f"{where}: its texture is {image.width}x{image.height}: with repeat_{way}, its "
+                                   f"{'width' if way == 'x' else 'height'} has to be a multiple of 8")
+        if nodes.value(node, "bands"):
+            self._bands_check(node, where, image.height, image.width)
+            apart = nodes.bands_apart(node, image.width, image.height)
+            if not apart and maps_before >= LINE_MAPS:
+                apart = f"to share one, it has to be among the scene's first {LINE_MAPS} maps: move it up"
+            if apart and nodes.value(node, "bands")["direction"] == "horizontal":
+                self.warnings.append(f"{where}: each of its bands takes a tile map: {apart}")
+                self.apart.append(self.warnings[-1])
+        return nodes.picture_maps(node, image.width, image.height, maps_before < LINE_MAPS)
+
+    @staticmethod
+    def _bands_check(node, where, height, width):
+        value = nodes.value(node, "bands")
+        way, rows = value.get("direction"), value.get("list")
+        if way not in nodes.BAND_WAYS or not rows or any(
+                len(b) not in (2, 3) or type(b[0]) is not int or not all(isinstance(v, (int, float)) for v in b)
+                for b in rows):
+            raise ProjectError(f"{where}: bands is {{direction: horizontal or vertical, list: [[start, speed, autoscroll], ...]}}")
+        limit = nodes.AUTOSCROLL["max"]
+        if any(abs(own) > limit for _, _, own in nodes.bands(node)):
+            raise ProjectError(f"{where}: a band's autoscroll goes from -{limit} to {limit} dots a frame")
+        if any(type(speed) is not int or not 0 <= speed <= 200 for _, speed, _ in nodes.bands(node)):
+            raise ProjectError(f"{where}: a band's speed is a % from 0 to 200")
+        starts = [band[0] for band in rows]
+        if starts[0] != 0 or any(a >= b for a, b in zip(starts, starts[1:])):
+            raise ProjectError(f"{where}: its bands start at {starts}: the first is at 0, and each after the one before")
+        extent = height if way == "horizontal" else width
+        if starts[-1] >= extent:
+            raise ProjectError(f"{where}: a band starts at {starts[-1]}, past the texture's {extent} dots")
+
     def _node(self, node, parent, ident, where, tables, textures, map_nodes):
         kind = node["type"]
         get = lambda name: nodes.value(node, name)
@@ -225,27 +297,51 @@ class Compiler:
                 raise ProjectError(f"{where}: frame {get('frame')}, and the texture has {frames}")
             animations = get("animations") if kind == "AnimatedSprite2D" else {}
             autoplay = get("autoplay") if kind == "AnimatedSprite2D" else ""
+            for name in [n for n, a in animations.items() if not nodes.animation_frames(a)]:
+                if name == autoplay:
+                    raise ProjectError(f"{where}: animation {name!r} has no frames, and it is the autoplay")
+                self.warnings.append(f"{where}: animation {name!r} has no frames yet: it is left out")
+                animations = {n: a for n, a in animations.items() if n != name}
             if autoplay and autoplay not in animations:
                 raise ProjectError(f"{where}: autoplay {autoplay!r} is not one of its animations")
+            if len(animations) > 127:
+                raise ProjectError(f"{where}: {len(animations)} animations, and a sprite has up to 127")
+            rows = []
             for name, a in animations.items():
-                if a["count"] < 1 or a["ticks"] < 1 or a["first"] < 0 or a["first"] + a["count"] > frames:
+                played = nodes.animation_frames(a)
+                if a["ticks"] < 1:
+                    raise ProjectError(f"{where}: animation {name!r} needs 1 tick a frame or more")
+                if min(played) < 0 or max(played) >= frames:
                     raise ProjectError(f"{where}: animation {name!r} goes past the texture's {frames} frames")
-            if animations:
-                rows = ", ".join("{{ {}, {}, {}, {}, {} }}".format(
-                    c_string(n), a["first"], a["count"], a["ticks"], "true" if a.get("loop", True) else "false")
-                    for n, a in animations.items())
-                tables.append(f"static const AnimationDef {ident}_animations[] = {{ {rows} }};")
+                table = "NULL"
+                if "frames" in a:
+                    table = f"{ident}_frames{len(rows)}"
+                    tables.append(f"static const uint16_t {table}[] = {{ {', '.join(map(str, played))} }};")
+                rows.append("{{ {}, {}, {}, {}, {}, {} }}".format(
+                    c_string(name), table, played[0], len(played), a["ticks"],
+                    "true" if a.get("loop", True) else "false"))
+            if rows:
+                tables.append(f"static const AnimationDef {ident}_animations[] = {{ {', '.join(rows)} }};")
             data = ("SpriteDef", f"{texture}, {get('frame')}, {flag('flip_h')}, {flag('centered')}, {len(animations)}, "
                     f"{list(animations).index(autoplay) if autoplay else -1}, "
                     f"{ident + '_animations' if animations else 'NULL'}")
         elif kind == "TileMap":
             index = self.tile_map(node, where)
             map_nodes.append(index)
+            strips = node.get("bands", [])
+            if strips:
+                tables.append(f"static const BandDef {ident}_bands[] = {{ " + ", ".join(
+                    f"{{ {start}, {speed * 256 // 100}, {fixed(gone)} }}" for start, speed, gone in strips) + " };")
             data = ("TileMapDef", f"{index}, {get('parallax_x') * 256 // 100}, {get('parallax_y') * 256 // 100}, "
-                    f"{flag('front')}")
+                    f"{flag('front')}, " + ", ".join(str(fixed(v)) for v in node.get("autoscroll", (0, 0)))
+                    + ", " + ", ".join("true" if own else "false" for own in node.get("own", (False, False)))
+                    + f", {len(strips)}, {ident + '_bands' if strips else 'NULL'}")
+        elif kind == "Parallax2D":
+            data = ("ParallaxDef", f"{get('scroll_x') * 256 // 100}, {get('scroll_y') * 256 // 100}, "
+                    f"{fixed(get('autoscroll_x'))}, {fixed(get('autoscroll_y'))}")
         elif kind == "Camera2D":
             data = ("CameraDef", ", ".join(str(get(k)) for k in
-                    ("limit_left", "limit_top", "limit_right", "limit_bottom", "smoothing")))
+                    ("limit_left", "limit_top", "limit_right", "limit_bottom", "smoothing")) + f", {flag('limit_to_map')}")
         elif kind == "Label":
             if len(get("text")) > 39:
                 self.warnings.append(f"{where}: its text is cut at 39 characters")
@@ -336,7 +432,8 @@ class Compiler:
         textures = table("const SpriteAsset *const", "textures", [f"&{t['name']}_asset" for t in self.texture_info])
         maps = table("const TileMapResource", "tile_maps", [
             f"{{ &{m['name']}_asset, {m['name'] + '_solid' if m['solid'] else 'NULL'}, "
-            f"{m['width']}, {m['height']}, {m['size']} }}" for m in self.map_info])
+            f"{m['width']}, {m['height']}, {m['size']}, "
+            f"{m['used_width']}, {m['used_height']} }}" for m in self.map_info])
         sounds = table("const SoundAsset *const", "sounds", [f"&{s}_asset" for s in sound_names])
         buttons = table("const uint32_t", "actions",
                         [" | ".join(f"BUTTON_{b}" for b in bs) for bs in actions.values()])

@@ -20,7 +20,7 @@ def frame_image(project, lines, frame):
     generated = project.folder / "build/work-files/host/gen"
     assets = json.loads((generated / "assets.json").read_text())
     background = tuple(v * 255 // 31 for v in project.settings.get("background", [0, 0, 0]))
-    sprites, maps, front, pending, calls = {}, {}, set(), None, []
+    sprites, maps, front, lines_of, pending, calls = {}, {}, set(), {}, None, []
     for line in lines:
         word = line.split(" ", 1)[0]
         if word == "saturnado":
@@ -30,10 +30,13 @@ def frame_image(project, lines, frame):
         elif word == "loadTileMap":
             maps[re.match(r"loadTileMap (\d+)", line)[1]] = assets["maps"][pending]
         elif word == "unloadTileMaps":
-            maps, front = {}, set()
+            maps, front, lines_of = {}, set(), {}
         elif word == "setTileMapFront":
             _, index, on = line.split()
             (front.add if on == "1" else front.discard)(index)
+        elif word == "setTileMapLineScroll":
+            _, index, *offsets = line.split()
+            lines_of[index] = [] if offsets == ["off"] else list(map(int, offsets))
         elif word == "endFrame":
             if int(line.split()[1]) == frame:
                 break
@@ -56,9 +59,18 @@ def frame_image(project, lines, frame):
     def tile_map(call):
         _, index, x, y = call.split()
         source = picture(generated / maps[index])
-        for left in range(int(x) % source.width - source.width, WIDTH, source.width):
+        shown = Image.new("RGBA", (max(WIDTH, source.width), HEIGHT))
+        for left in range(int(x) % source.width - source.width, shown.width, source.width):
             for top in range(int(y) % source.height - source.height, HEIGHT, source.height):
-                image.paste(source, (left, top), source)
+                shown.paste(source, (left, top), source)
+        if lines_of.get(index):
+            whole = shown.copy()
+            for row, offset in enumerate(lines_of[index]):
+                strip = whole.crop((0, row, whole.width, row + 1))
+                offset %= source.width
+                shown.paste(strip, (offset, row))
+                shown.paste(strip, (offset - source.width, row))
+        image.paste(shown, (0, 0), shown)
 
     map_calls = sorted((c for c in calls if c.startswith("drawTileMap")), key=lambda c: int(c.split()[1]))
     for call in map_calls:

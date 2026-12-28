@@ -9,13 +9,17 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox,
     QFileDialog, QFormLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+    QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import nodes
+from .assets import Assets
+from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
 from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError
+from .scene_tree import SceneTree
+from .sprite_frames import SpriteFrames
 
 ROOT = Path(__file__).resolve().parent.parent
 SCREEN_W, SCREEN_H = 320, 224
@@ -90,10 +94,11 @@ class Viewport(QWidget):
             painter.drawText(20, 30, str(e))
             return
         # Tile maps are the VDP2's: under everything else, or over it.
-        maps = [i for i in items if i[0]["type"] == "TileMap"]
-        rest = sorted((i for i in items if i[0]["type"] != "TileMap"), key=lambda i: nodes.value(i[0], "z_index"))
-        for item in [m for m in maps if not nodes.value(m[0], "front")] + rest + \
-                [m for m in maps if nodes.value(m[0], "front")]:
+        is_map = lambda node: node["type"] == "TileMap" or (node["type"] == "Parallax2D" and nodes.value(node, "texture"))
+        front = lambda node: node["type"] == "TileMap" and nodes.value(node, "front")
+        maps = [i for i in items if is_map(i[0])]
+        rest = sorted((i for i in items if not is_map(i[0])), key=lambda i: nodes.value(i[0], "z_index"))
+        for item in [m for m in maps if not front(m[0])] + rest + [m for m in maps if front(m[0])]:
             self.draw(painter, *item)
         pen = QPen(QColor("#ffffff"), 0, Qt.DashLine)
         painter.setPen(pen)
@@ -103,7 +108,54 @@ class Viewport(QWidget):
             if where == document.selected:
                 painter.setPen(QPen(QColor("#ffa030"), 0))
                 painter.drawRect(box)
+        self.draw_bands(painter)
         self.draw_tool(painter)
+
+    def band_extent(self, node, way=None):
+        """The dots of a Parallax2D's texture that its bands share out."""
+        way = way or nodes.value(node, "bands")["direction"]
+        picture = self.pixmap(nodes.value(node, "texture"))
+        return picture.height() if way == "horizontal" else picture.width()
+
+    def band_lines(self):
+        """Where the bands of the node chosen start: the way they go, and a line on the scene for each."""
+        document = self.window_.document
+        node = document.resolved(document.node())
+        if node["type"] != "Parallax2D" or not nodes.bands(node):
+            return None, []
+        x, y = (int(v // 1) for v in document.position(document.selected))
+        way = nodes.value(node, "bands")["direction"]
+        width, height = self.band_extent(node, "vertical"), self.band_extent(node, "horizontal")
+        return way, [QRectF(x, y + start, width, 0) if way == "horizontal" else QRectF(x + start, y, 0, height)
+                     for start, _, _ in nodes.bands(node)]
+
+    def draw_bands(self, painter):
+        way, lines = self.band_lines()
+        if not lines:
+            return
+        document = self.window_.document
+        rows = nodes.bands(document.resolved(document.node()))
+        painter.save()
+        font = QFont("sans-serif")
+        font.setPixelSize(8)
+        painter.setFont(font)
+        for (_, speed, _), at in zip(rows, lines):
+            painter.setPen(QPen(QColor("#ff2060"), 2 / self.zoom))
+            painter.drawLine(at.topLeft(), at.bottomRight())
+            label = QRectF(at.left() + 2, at.top() + 2, 27, 11)
+            painter.fillRect(label, QColor(0, 0, 0, 170))
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(label, Qt.AlignCenter, f"{speed}%")
+        painter.restore()
+
+    def band_under(self, point):
+        """The way of the bands, and which line is under the mouse; not the first, which stays at the edge."""
+        way, lines = self.band_lines()
+        spot, near = self.scene_pos(point), 5 / self.zoom
+        for i, at in list(enumerate(lines))[1:]:
+            if at.adjusted(-near, -near, near, near).contains(spot):
+                return way, i
+        return way, None
 
     def draw_tool(self, painter):
         """The cells that the tile tool is over, with the tile it would put there."""
@@ -152,7 +204,7 @@ class Viewport(QWidget):
             w, h, picture = get("frame_w"), get("frame_h"), self.pixmap(get("texture"))
             frame = get("frame")
             if kind == "AnimatedSprite2D" and get("autoplay") in get("animations"):
-                frame = get("animations")[get("autoplay")]["first"]
+                frame = next(iter(nodes.animation_frames(get("animations")[get("autoplay")])), frame)
             columns = max(1, picture.width() // w)
             left, top = (x - w // 2, y - h // 2) if get("centered") else (x, y)
             box = QRectF(left, top, w, h)
@@ -172,6 +224,23 @@ class Viewport(QWidget):
                         painter.drawPixmap(x + column * size, y + row * size, picture,
                                            tile % columns * size, tile // columns * size, size, size)
             box = QRectF(x, y, (len(cells[0]) if cells else 1) * size, max(1, len(cells)) * size)
+        elif kind == "Parallax2D" and get("texture"):
+            picture = self.pixmap(get("texture"))
+            box = QRectF(x, y, max(8, picture.width()), max(8, picture.height()))
+            if picture.isNull():
+                painter.fillRect(box, QColor(255, 0, 255, 90))
+            else:
+                # Its repeats too, as far as the view goes: a narrow one would look cut.
+                seen = QRectF(self.scene_pos(QPointF(0, 0)), self.scene_pos(QPointF(self.width(), self.height())))
+                area = QRectF(box)
+                if get("repeat_x"):
+                    area.setLeft(seen.left())
+                    area.setRight(seen.right())
+                if get("repeat_y"):
+                    area.setTop(seen.top())
+                    area.setBottom(seen.bottom())
+                painter.drawTiledPixmap(area, picture, QPointF((area.left() - x) % picture.width(),
+                                                               (area.top() - y) % picture.height()))
         elif kind == "Label":
             painter.setPen(qcolor(get("color")))
             font = QFont("monospace")
@@ -256,6 +325,11 @@ class Viewport(QWidget):
         if event.button() != Qt.LeftButton:
             return
         spot = self.scene_pos(event.position())
+        way, band = self.band_under(event.position())
+        if band is not None:
+            self.stroke += 1
+            self.drag = ("band", way, band)
+            return
         # The smallest thing under the mouse: a coin before the map behind it. A tie goes to the one drawn last.
         under = [(b.width() * b.height(), -i, w) for i, (w, b) in enumerate(self.boxes) if b.contains(spot)]
         if under:
@@ -283,11 +357,22 @@ class Viewport(QWidget):
         if self.drag is None:
             spot = self.scene_pos(event.position())
             self.window_.statusBar().showMessage(f"{int(spot.x() // 1)}, {int(spot.y() // 1)}")
+            way, band = self.band_under(event.position()) if self.window_.document else (None, None)
+            self.setCursor(Qt.ArrowCursor if band is None else
+                           Qt.SplitVCursor if way == "horizontal" else Qt.SplitHCursor)
             return
         kind, start, origin = self.drag
         if kind == "pan":
             self.pan = origin + event.position() - start
             self.update()
+        elif kind == "band":
+            document = self.window_.document
+            left, top = document.position(document.selected)
+            spot = self.scene_pos(event.position())
+            at = round(spot.y() - int(top // 1) if start == "horizontal" else spot.x() - int(left // 1))
+            node = document.resolved(document.node())
+            low, high = nodes.band_room(node, origin, self.band_extent(node))
+            self.window_.band_put(origin, 0, max(low, min(high, at)), ("band", self.stroke))
         elif kind == "move":
             to = origin + self.scene_pos(event.position()) - start
             snap = 8 if event.modifiers() & Qt.ControlModifier else 1
@@ -478,20 +563,21 @@ class Window(QMainWindow):
         self.scenes.itemDoubleClicked.connect(lambda item: self.open(item.text()))
         self.scenes.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scenes.customContextMenuRequested.connect(self.scenes_menu)
-        self.scripts, self.assets = QListWidget(), QListWidget()
+        self.scripts = QListWidget()
         self.files = QTabWidget()
         self.files.addTab(self.scenes, "Scenes")
-        for title, files in (("Scripts", self.scripts), ("Assets", self.assets)):
-            files.setToolTip("Double click: opens it in its own program")
-            files.itemDoubleClicked.connect(lambda item: self.file_open(item.text()))
-            files.setContextMenuPolicy(Qt.CustomContextMenu)
-            files.customContextMenuRequested.connect(lambda point, files=files: self.files_menu(files, point))
-            self.files.addTab(files, title)
+        self.scripts.setToolTip("Double click: opens it in its own program")
+        self.scripts.itemDoubleClicked.connect(lambda item: self.file_open(item.text()))
+        self.scripts.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.scripts.customContextMenuRequested.connect(self.scripts_menu)
+        self.files.addTab(self.scripts, "Scripts")
+        self.assets = Assets(self)
+        self.files.addTab(self.assets, "Assets")
         self.files.currentChanged.connect(self.files_fill)
         self.dock("Files", self.files, Qt.LeftDockWidgetArea)
 
-        self.tree = QTreeWidget()
-        self.tree.setHeaderHidden(True)
+        self.tree = SceneTree()
+        self.tree.dropped.connect(lambda *place: self.guard(lambda: self.node_dropped(*place)))
         self.tree.currentItemChanged.connect(self.tree_selected)
         self.tree.itemChanged.connect(self.tree_renamed)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -508,8 +594,12 @@ class Window(QMainWindow):
         self.dock("Node", tabs, Qt.RightDockWidgetArea).setMinimumWidth(330)
 
         self.log = QPlainTextEdit(readOnly=True)
-        output = self.dock("Output", self.log, Qt.BottomDockWidgetArea)
-        self.resizeDocks([output], [130], Qt.Vertical)
+        self.output = self.dock("Output", self.log, Qt.BottomDockWidgetArea)
+        self.sprite_frames = SpriteFrames(self)
+        self.frames_dock = self.dock("Sprite frames", self.sprite_frames, Qt.BottomDockWidgetArea)
+        self.tabifyDockWidget(self.output, self.frames_dock)
+        self.output.raise_()
+        self.resizeDocks([self.output], [270], Qt.Vertical)
         self.actions_make()
         self.files_fill()
         main, scenes = self.project.settings.get("main_scene"), self.project.scene_paths()
@@ -549,8 +639,8 @@ class Window(QMainWindow):
         self.add_menu.aboutToShow.connect(self.add_menu_fill)
         add.setMenu(self.add_menu)
         bar.addWidget(add)
-        action("Delete", lambda: self.edit(self.document.delete), "Del")
-        action("Duplicate", lambda: self.edit(self.document.duplicate), "Ctrl+D")
+        action("Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
+        action("Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
         action("Rename", self.rename_start, "F2", "Another name for the node chosen, or for the file if its list was clicked last")
         action("Up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up", "Before its sibling: drawn under it")
         action("Down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down", "After its sibling: drawn over it")
@@ -630,6 +720,33 @@ class Window(QMainWindow):
             if cells != self.document.cells():
                 self.edit(lambda: self.document.set_prop("cells", cells))
 
+    def map_from_picture(self):
+        """The tileset as it is, for a background drawn as one picture."""
+        node = self.document.resolved(self.document.node())
+        size, picture = nodes.value(node, "tile_size"), self.viewport.pixmap(nodes.value(node, "tileset"))
+        columns, rows = picture.width() // size, picture.height() // size
+        if not columns or not rows:
+            raise ProjectError("Choose its tileset first: the picture to fill it with")
+        if max(columns, rows) > MAP_SIDE_MAX:
+            raise ProjectError(f"The picture is {columns} x {rows} tiles, and a map has up to {MAP_SIDE_MAX} on a side")
+        cells = [[row * columns + column for column in range(columns)] for row in range(rows)]
+        if any(tile >= 0 for row in self.document.cells() for tile in row) and QMessageBox.question(
+                self, "Saturnado", f"Replace the tiles that {node['name']} has now?") != QMessageBox.Yes:
+            return
+        self.edit(lambda: self.document.set_prop("cells", cells))
+
+    def band_put(self, i, part, v, key):
+        """A band's start (part 0), speed (1) or autoscroll (2), from the inspector or the view."""
+        node = self.document.resolved(self.document.node())
+        rows = nodes.bands(node)
+        if rows[i][part] == v:
+            return
+        rows[i][part] = v
+        self.document.set_prop("bands", nodes.bands_value(nodes.value(node, "bands")["direction"], rows), key)
+        self.fields["bands"].show_places()
+        self.viewport.update()
+        self.update_title()
+
     def scene_drop(self, path, spot, snap=1):
         document = self.document
         before, document.selected = document.selected, document.place_for(path)
@@ -676,26 +793,29 @@ class Window(QMainWindow):
     # Files
 
     def files_fill(self, *_):
-        for files, paths in ((self.scenes, self.project.scene_paths()), (self.scripts, list(self.project.scripts)),
-                             (self.assets, self.project.asset_paths())):
+        for files, paths in ((self.scenes, self.project.scene_paths()), (self.scripts, list(self.project.scripts))):
             if paths != [files.item(i).text() for i in range(files.count())]:
                 files.clear()
                 files.addItems(paths)
+        self.assets.fill()
 
     def file_open(self, path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.folder / path)))
 
-    def files_menu(self, files, point):
-        item = files.itemAt(point)
+    def scripts_menu(self, point):
+        item = self.scripts.itemAt(point)
         if item:
             path, menu = item.text(), QMenu(self)
             menu.addAction("Open", lambda: self.file_open(path))
             menu.addAction("Rename...", lambda: self.guard(lambda: self.file_rename(path)))
-            menu.exec(files.mapToGlobal(point))
+            menu.exec(self.scripts.mapToGlobal(point))
 
-    def file_rename(self, path):
+    def files_free(self):
         if self.process is not None:
             raise ProjectError("The build or the game is still running: wait for it, or close the emulator, first")
+
+    def file_rename(self, path):
+        self.files_free()
         name, ok = QInputDialog.getText(self, "Rename", f"New name for {path}:", text=Path(path).stem)
         if not ok:
             return
@@ -705,9 +825,10 @@ class Window(QMainWindow):
             return
         self.document.file_renamed(path, new)
         self.refresh()
-        for files in (self.scenes, self.scripts, self.assets):
+        for files in (self.scenes, self.scripts):
             for item in files.findItems(new, Qt.MatchExactly):
                 files.setCurrentItem(item)
+        self.assets.select(new)
         self.log.appendPlainText(f"{path} is now {new}" + (f"; changed too: {', '.join(changed)}" if changed else ""))
 
     def scenes_menu(self, point):
@@ -794,6 +915,8 @@ class Window(QMainWindow):
             item.setData(0, Qt.UserRole, where)
             item.setToolTip(0, kind + (f"\n{node['script']}" if node.get("script") else ""))
             item.setFlags(item.flags() | Qt.ItemIsEditable)
+            if not where:
+                item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
             if "instance" in node:
                 item.setForeground(0, QColor("#e0a040"))
             for i, child in enumerate(node.get("children", [])):
@@ -825,27 +948,61 @@ class Window(QMainWindow):
         menu.addAction("Delete", lambda: self.guard(lambda: self.edit(self.document.delete)))
         menu.exec(self.tree.viewport().mapToGlobal(point))
 
+    def asset_chosen(self):
+        """Whether the list of assets was clicked last: Delete, Duplicate and Rename are for its file then."""
+        return self.assets.tree.hasFocus() and self.assets.current() is not None
+
+    def delete_start(self):
+        if self.asset_chosen():
+            return self.assets.delete(self.assets.current())
+        self.edit(self.document.delete)
+
+    def duplicate_start(self):
+        if self.asset_chosen():
+            if self.assets.is_folder(self.assets.current()):
+                raise ProjectError("Only files are duplicated, not folders")
+            return self.assets.duplicate(self.assets.current())
+        self.edit(self.document.duplicate)
+
     def rename_start(self):
-        for files in (self.scenes, self.scripts, self.assets):
+        for files in (self.scenes, self.scripts):
             if files.hasFocus() and files.currentItem():
                 return self.file_rename(files.currentItem().text())
+        if self.asset_chosen():
+            return self.assets.rename(self.assets.current())
         self.node_rename_start()
 
     def node_rename_start(self):
         self.tree.setFocus()
         self.tree.editItem(self.tree.currentItem())
 
+    def scripts_with(self, name):
+        """The scripts that may look for a node of that name: one that isn't where they say stops the game."""
+        return [path for path in self.project.scripts if re.search(
+            rf'"(?:[^"\n]*/)?{re.escape(name)}(?:/[^"\n]*)?"',
+            (self.project.folder / path).read_text(encoding="utf-8", errors="replace"))]
+
+    def node_dropped(self, source, parent, number):
+        document = self.document
+        self.name_commit()
+        old, before = document.node(source)["name"], document.name_path(source)
+        if not document.put(source, parent, number):
+            return
+        now = document.name_path(document.selected)
+        self.refresh()
+        if now != before:
+            for path in self.scripts_with(old):
+                self.log.appendPlainText(f'{before} is now {now}, but {path} has "{old}" in it: change its path there too '
+                                         "if it means this node")
+
     def rename(self, name):
         old = self.document.node()["name"]
         self.document.rename(name)
         new = self.document.node()["name"]
         if new != old:
-            # Scripts find nodes by name, and get NULL for one that isn't there.
-            for path in self.project.scripts:
-                text = (self.project.folder / path).read_text(encoding="utf-8", errors="replace")
-                if re.search(rf'"(?:[^"\n]*/)?{re.escape(old)}(?:/[^"\n]*)?"', text):
-                    self.log.appendPlainText(f'{old} is now {new}, but {path} has "{old}" in it: change it there too '
-                                             "if it means this node")
+            for path in self.scripts_with(old):
+                self.log.appendPlainText(f'{old} is now {new}, but {path} has "{old}" in it: change it there too '
+                                         "if it means this node")
         # The tree and the inspector can't be made again inside their own signals.
         QTimer.singleShot(0, self.refresh)
 
@@ -871,6 +1028,8 @@ class Window(QMainWindow):
         self.inspector_fill()
         self.signals_fill()
         self.viewport.update()
+        if self.document.resolved(self.document.node())["type"] == "AnimatedSprite2D":
+            self.frames_dock.raise_()
 
     def moved(self):
         self.update_title()
@@ -899,6 +1058,7 @@ class Window(QMainWindow):
         self.document.set_prop(name, value, ("prop", name))
         self.viewport.update()
         self.update_title()
+        self.sprite_frames_show()
 
     def set_export(self, name, value):
         if not self.filling:
@@ -935,15 +1095,50 @@ class Window(QMainWindow):
                 self.fields["map_size"] = QPushButton()
                 self.fields["map_size"].clicked.connect(lambda: self.guard(self.map_resize))
                 form.addRow("size", self.fields["map_size"])
+                whole = QPushButton("Fill with the whole picture")
+                whole.setToolTip("Puts every tile in its place: for a background that is one picture. It repeats on every side.")
+                whole.clicked.connect(lambda: self.guard(self.map_from_picture))
+                form.addRow("", whole)
                 self.map_size_show()
+                continue
+            if schema["kind"] == "bands":
+                self.fields[name] = Bands(self, node)
+                form.addRow(name, self.fields[name])
+                if value and not node.get("children"):
+                    # The bands' speeds are in its place; with nodes under it, it is still theirs.
+                    self.fields[nodes.band_speed(value["direction"])].setEnabled(False)
                 continue
             field = self.field(name, schema, value, self.set_prop)
             field.setToolTip(schema["doc"])
             self.fields[name] = field
             form.addRow(name, field)
+            if schema.get("optional") and value:
+                none = QPushButton("Take the picture off")
+                none.clicked.connect(lambda _=False, name=name: self.set_and_show(name, ""))
+                form.addRow("", none)
         self.script_rows(form, node, own)
         self.inspector.setWidget(panel)
         self.filling = False
+        self.sprite_frames_show()
+
+    def sprite_frames_show(self):
+        document = self.document
+        self.sprite_frames.show_node(document.resolved(document.node()), (document.path, document.selected))
+
+    def sprite_changed(self):
+        """The Sprite frames panel changed the node."""
+        self.inspector_fill()
+        self.viewport.update()
+        self.update_title()
+
+    def animation_used(self, name, what):
+        """An animation went or has another name: says which scripts play it."""
+        for path in self.project.scripts:
+            text = (self.project.folder / path).read_text(encoding="utf-8", errors="replace")
+            if f'"{name}"' in text and "sprite_play" in text:
+                self.log.appendPlainText(f'The animation {name} {what}, but {path} has "{name}" in it: change it there '
+                                         "too if it plays this one")
+                self.statusBar().showMessage(f'{path} has "{name}" in it: see Output', 10000)
 
     def field(self, name, schema, value, change):
         kind = schema["kind"]
@@ -951,6 +1146,7 @@ class Window(QMainWindow):
             field = QSpinBox() if kind == "int" else QDoubleSpinBox(decimals=3)
             field.setRange(schema.get("min", -32768 if kind == "fixed" else -2**31),
                            schema.get("max", 32767 if kind == "fixed" else 2**31 - 1))
+            field.setSingleStep(schema.get("step", 1))
             field.setValue(value if kind == "int" else float(value))
             field.valueChanged.connect(lambda v: change(name, int(v) if v == int(v) else v))
         elif kind == "bool":
@@ -971,11 +1167,15 @@ class Window(QMainWindow):
             field.clicked.connect(lambda: self.guard(lambda: self.file_choose(name, kind)))
         elif kind == "animations":
             field = QPushButton(", ".join(value) or "(none)")
-            field.clicked.connect(lambda: self.animations_edit(name, value))
+            field.clicked.connect(self.frames_open)
         else:
             field = QLineEdit(value)
             field.textEdited.connect(lambda v: change(name, v))
         return field
+
+    def frames_open(self):
+        self.frames_dock.show()
+        self.frames_dock.raise_()
 
     def set_and_show(self, name, value):
         if not self.filling:
@@ -993,24 +1193,11 @@ class Window(QMainWindow):
         if not path:
             return
         if not Path(path).resolve().is_relative_to(self.project.folder):
-            raise ProjectError(f"{path} is outside the project: copy it to its assets folder first")
-        self.set_and_show(name, Path(path).resolve().relative_to(self.project.folder).as_posix())
-
-    def animations_edit(self, name, value):
-        """A line each: name first count ticks [once]"""
-        text = "\n".join(f"{n} {a['first']} {a['count']} {a['ticks']}{'' if a.get('loop', True) else ' once'}"
-                         for n, a in value.items())
-        text, ok = QInputDialog.getMultiLineText(self, "Animations", "name first count ticks [once]", text)
-        if not ok:
+            added = self.assets.add([path], "assets")       # from outside the project: a copy goes in
+            if added:
+                self.set_and_show(name, added[0])
             return
-        made = {}
-        for line in filter(str.strip, text.splitlines()):
-            words = line.split()
-            if len(words) not in (4, 5) or not all(w.isdigit() for w in words[1:4]) or words[4:] not in ([], ["once"]):
-                QMessageBox.warning(self, "Saturnado", f"Not <name> <first> <count> <ticks> [once]:\n{line}")
-                return
-            made[words[0]] = dict(zip(("first", "count", "ticks"), map(int, words[1:4])), loop=len(words) == 4)
-        self.set_and_show(name, made)
+        self.set_and_show(name, Path(path).resolve().relative_to(self.project.folder).as_posix())
 
     def script_rows(self, form, node, own):
         script = node.get("script")
@@ -1149,6 +1336,8 @@ class Window(QMainWindow):
         if self.process is not None:
             raise ProjectError("It is still running")
         self.save()
+        self.output.show()
+        self.output.raise_()
         self.log.clear()
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.MergedChannels)

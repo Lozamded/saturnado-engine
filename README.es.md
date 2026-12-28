@@ -143,12 +143,49 @@ Un nodo nuevo se llama como su tipo. Para darle un nombre propio, elígelo y esc
 o pulsa **F2**. Las señales siguen al nombre nuevo; los scripts que buscan el anterior, como `$("Sprite")`, aparecen en el
 panel Output para que los cambies.
 
+## Mover nodos en el árbol de la escena
+
+Arrastra un nodo sobre otro para meterlo dentro, o entre dos para cambiar su orden: una línea muestra dónde va. Se queda en el
+mismo lugar de la pantalla, sus hijos y señales van con él, y Ctrl+Z lo devuelve. Los scripts que lo nombran, como
+`$("../Door")`, salen en el panel Output, para que cambies su ruta.
+
+**Ctrl+Up** y **Ctrl+Down** lo mueven un puesto entre los que tiene al lado.
+
+## Gestionar los assets
+
+La pestaña **Assets** tiene las imágenes (PNG) y los sonidos (WAV) del proyecto. Elige uno para ver su tamaño, sus colores y qué
+nodos lo usan.
+
+- **Añadir archivos**: pulsa **Import...**, o suéltalos en la lista desde el gestor de archivos. Se copian al proyecto.
+- **Carpetas**: **New folder** crea una. Arrastra un archivo hasta ella, o haz clic derecho en él y elige **Move to**.
+- **Clic derecho** en un archivo para abrirlo, duplicarlo, renombrarlo, moverlo o borrarlo. También valen **F2**, **Ctrl+D** y
+  **Del**: para el archivo si lo último en que hiciste clic fue esta lista, y si no, para el nodo.
+- **Delete** dice antes quién lo usa, y lo mueve a la papelera del sistema.
+
+Las escenas siguen lo que renombres o muevas aquí, también las carpetas. Si los mueves con el gestor de archivos, las
+escenas los pierden, y la pestaña dice cuáles: **Find them** los busca por su nombre en las otras carpetas, y las escenas usan esos.
+
 ## Renombrar archivos
 
 Las pestañas **Scenes**, **Scripts** y **Assets** muestran los archivos del proyecto. Para renombrar uno, haz clic derecho y
 elige **Rename...**, o selecciónalo y pulsa **F2**. Las escenas que lo usan siguen al nombre nuevo, igual que la escena
 principal y cada `scene_nombre` de los scripts. Hazlo aquí y no en el gestor de archivos, que deja las escenas con el nombre
 anterior. No se puede deshacer: vuelve a ponerle el nombre de antes.
+
+## Animar sprites
+
+Elige un AnimatedSprite2D: sus animaciones se abren en el panel **Sprite frames**, abajo.
+
+1. Elige su **texture** en el inspector y, en el panel, cuántos cuadros tiene la imagen a lo ancho (**across**) y a lo alto
+   (**down**).
+2. Pulsa **New** y escribe un nombre.
+3. Haz clic en los cuadros de la imagen en el orden en que se ven; Shift+clic añade todos hasta ese. Un cuadro se puede usar
+   más de una vez.
+
+En la tira de arriba, arrastra un cuadro para moverlo; **Supr** o un clic derecho lo quita. La vista previa va a la velocidad
+de la Saturn (NTSC): **Ticks a frame** es cuánto se ve cada uno, en 1/60 de segundo. **Autoplay** (▶) es la que empieza con la
+escena; un script pone cualquiera con `sprite_play(me->sprite, "walk")`. Si cambias el nombre de una, el panel Output dice qué
+scripts tienen el anterior.
 
 ## Dibujar niveles en el editor
 
@@ -167,6 +204,57 @@ inspector cambia cualquier lado. Un clic derecho en un tile del inspector lo hac
 Para colocar monedas, enemigos y demás, arrastra su escena desde la lista **Scenes** hasta la vista; mantén Ctrl para
 ajustar a 8 píxeles. Se añade junto a las otras de su tipo, o dentro del nodo simple elegido.
 
+## Añadir un fondo
+
+1. Añade un TileMap y súbelo con **Ctrl+Up**, antes del mapa del nivel: lo que va primero se dibuja detrás.
+2. Elige la imagen como su **tileset**, con lados múltiplos de 16, y pulsa **Fill with the whole picture**.
+3. Pon **parallax_x** en 25: se mueve a un cuarto de la velocidad de la cámara, y parece lejano. **parallax_y** 0 lo deja quieto
+   en vertical.
+
+Un mapa se repite por todos los lados, así que una imagen cuyos extremos izquierdo y derecho encajan cubre un nivel de cualquier
+largo. El editor la muestra una sola vez.
+
+### Cosas lejanas
+
+Un **Parallax2D** es un fondo con su propia velocidad. Elige su imagen en **texture**: se repite a izquierda y derecha, y también
+arriba y abajo con **repeat_y**. **scroll_x** y **scroll_y** son el % del movimiento de la cámara, y **autoscroll_x** y
+**autoscroll_y** su movimiento propio, en puntos por fotograma. Súbelo con **Ctrl+Up** antes del TileMap del nivel, para que quede
+detrás, y no lo metas en un CanvasLayer, que se queda quieto en la pantalla.
+
+Da su velocidad a todos los nodos que tiene debajo, también a los sprites: un barco o un pájaro a lo lejos. Arrastra nodos dentro de
+él en el árbol; o, con él elegido, añádelos con **+ Node** o suelta una escena en la vista. La textura puede quedar vacía.
+
+Es para el decorado: las áreas y los cuerpos que tenga debajo siguen tocando donde están en el nivel, no donde se ven. Un
+sprite pasa una sola vez. La textura ocupa uno de los 4 TileMaps de la escena, igual que cada TileMap que tenga debajo.
+
+### Bandas
+
+Las partes de una misma imagen pueden moverse cada una a su velocidad, como un cielo y un mar. Elige el
+Parallax2D que la tiene como textura, y en **bands**:
+
+1. Elige **horizontal** (franjas una sobre otra, cada una con su velocidad a lo ancho) o **vertical** (una al lado de otra, cada
+   una con su velocidad de arriba abajo).
+2. Arrastra las líneas rojas de la vista hasta donde empieza cada banda, o escribe el punto.
+3. Da a cada una su velocidad (**speed**): 0 se queda quieta en la pantalla y 100 se mueve con el nivel. **Add band** corta la
+   última en dos.
+4. Para una banda que se mueva sola, como unas nubes, usa su **autoscroll**, en puntos por fotograma: -0.25 es una deriva lenta
+   hacia la izquierda.
+
+Hasta 16 bandas horizontales comparten **uno** de los 4 TileMaps de la escena, si la imagen encaja en el desplazamiento por líneas de
+la Saturn: **512, 256, 128 o 64 puntos de ancho**, hasta 288 de alto, con **repeat_x**, y entre los dos primeros mapas de la escena.
+Si no, cada banda ocupa un TileMap propio: el inspector y la compilación dicen por qué. **Make it fit** hace una
+copia de la imagen con un ancho que sí encaja, y la usa: mira cómo queda la unión, sobre todo si hay casas o árboles. Cada banda vertical siempre ocupa uno. Con esas
+activa **repeat_y**, o dejarán un hueco al subir y bajar.
+
+**scroll_x** (o **scroll_y**, si las bandas son verticales) es entonces solo para los nodos que tiene debajo, y su autoscroll mueve
+todas las bandas.
+
+## Seguir al jugador con una cámara
+
+Abre la escena del jugador y añade un Camera2D bajo su primer nodo: la vista lo sigue. Activa **limit_to_map** y se detiene en
+los últimos tiles del TileMap, por muy largo que dibujes el nivel; sin él, se detiene en los cuatro límites. **smoothing** 3
+arranca y frena con suavidad, y 0 no.
+
 ## Un proyecto
 
 | | |
@@ -177,7 +265,7 @@ ajustar a 8 píxeles. Se añade junto a las otras de su tipo, o dentro del nodo 
 | `assets/` | PNG y WAV |
 
 Nodos: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer. Sus propiedades están en `saturnado_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Sus propiedades están en `saturnado_tools/nodes.py`.
 
 ## Un script
 

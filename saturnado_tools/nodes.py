@@ -27,6 +27,8 @@ SHAPE = {
     "layer": P("int", 1, "Bits: what it is", min=0, max=255),
     "mask": P("int", 1, "Bits: the layers it looks for", min=0, max=255),
 }
+AUTOSCROLL = dict(min=-16, max=16, step=0.05)
+
 
 TYPES = {
     "Node": {},
@@ -34,7 +36,7 @@ TYPES = {
     "Sprite2D": SPRITE,
     "AnimatedSprite2D": {
         **SPRITE,
-        "animations": P("animations", {}, 'name: {first, count, ticks, loop}'),
+        "animations": P("animations", {}, 'name: {first, count, ticks, loop}, or a list of frames in place of first and count'),
         "autoplay": P("str", "", "The animation it starts with"),
     },
     "TileMap": {
@@ -51,9 +53,22 @@ TYPES = {
         "limit_top": P("int", 0, "", min=-32768, max=32767),
         "limit_right": P("int", 320, "", min=-32768, max=32767),
         "limit_bottom": P("int", 224, "", min=-32768, max=32767),
+        "limit_to_map": P("bool", False, "Stops at the TileMap's last tiles, in place of the four limits"),
         "smoothing": P("int", 0, "0 none; n moves 1/2^n of the way each frame", min=0, max=6),
     },
     "CanvasLayer": {},
+    "Parallax2D": {
+        "texture": P("image", "", "A PNG drawn as a background, behind what is under it. It takes one of the scene's 4 maps",
+                     optional=True),
+        "repeat_x": P("bool", True, "The picture again and again, to the left and right"),
+        "repeat_y": P("bool", False, "The picture again and again, up and down"),
+        "scroll_x": P("int", 100, "% of the camera's movement, for all that is under it", min=0, max=200),
+        "scroll_y": P("int", 100, "% of the camera's movement, for all that is under it", min=0, max=200),
+        "autoscroll_x": P("fixed", 0, "Moves by itself: dots a frame, to the right, or to the left if negative", **AUTOSCROLL),
+        "autoscroll_y": P("fixed", 0, "Moves by itself: dots a frame, down, or up if negative", **AUTOSCROLL),
+        "bands": P("bands", {}, "Strips of the texture that follow the camera at their own speed, or by themselves: "
+                               "{direction, list}"),
+    },
     "Label": {
         "text": P("str", "Label", "Up to 39 characters"),
         "color": P("color", [31, 31, 31]),
@@ -84,11 +99,103 @@ C_TYPES = {
     "TileMap": "TILE_MAP", "Camera2D": "CAMERA_2D", "CanvasLayer": "CANVAS_LAYER", "Label": "LABEL",
     "ColorRect": "COLOR_RECT", "CharacterBody2D": "CHARACTER_BODY_2D", "StaticBody2D": "STATIC_BODY_2D",
     "Area2D": "AREA_2D", "Timer": "TIMER", "AudioPlayer": "AUDIO_PLAYER",
+    "Parallax2D": "PARALLAX_2D",
 }
 
 SIGNALS = ["body_entered", "body_exited", "area_entered", "area_exited", "timeout", "animation_finished"]
 SIGNAL_USER = 16
+BAND_WAYS = ["horizontal", "vertical"]
 BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "X", "Y", "Z", "L", "R", "START"]
+
+
+def animation_frames(animation):
+    """The frames of an animation, in the order they play."""
+    if "frames" in animation:
+        return list(animation["frames"])
+    return list(range(animation["first"], animation["first"] + animation["count"]))
+
+
+def animation(frames, ticks, loop):
+    """The other way: first and count if they are in a row, or their list."""
+    if frames and frames == list(range(frames[0], frames[0] + len(frames))):
+        return {"first": frames[0], "count": len(frames), "ticks": ticks, "loop": loop}
+    return {"frames": list(frames), "ticks": ticks, "loop": loop}
+
+
+def bands(node):
+    """A Parallax2D's bands: [start, speed, autoscroll] each, the start in dots of its picture. None if it moves as one."""
+    return [[*band, 0][:3] for band in value(node, "bands").get("list", [])]
+
+
+def bands_value(way, rows):
+    """The other way; an autoscroll of 0 isn't written."""
+    return {"direction": way, "list": [row if row[2] else row[:2] for row in rows]} if rows else {}
+
+
+def band_speed(way):
+    """The property that the bands' speeds take the place of."""
+    return "scroll_x" if way == "horizontal" else "scroll_y"
+
+
+def band_room(node, i, extent):
+    """The first and last dot where a band can start, in a picture of that many: each keeps a dot at least."""
+    rows = bands(node)
+    if i == 0:
+        return 0, 0
+    end = rows[i + 1][0] if i + 1 < len(rows) else extent
+    return rows[i - 1][0] + 1, end - 1
+
+
+NO_REPEAT = 512     # dots left empty beside a picture that doesn't repeat: more than the screen, so it isn't seen twice
+
+
+PAGE = 512          # a VDP2 page's side, which a map with line scroll has to fill
+
+
+def bands_apart(node, width, height):
+    """Why each band of a picture of that size takes a map of its own; None if they all go in one, by line scroll."""
+    if value(node, "bands")["direction"] != "horizontal":
+        return "only horizontal bands can share one"
+    if not value(node, "repeat_x"):
+        return "without repeat_x they can't share one"
+    if PAGE % width or width < 8:
+        return f"to share one, the texture's width has to be 512, 256, 128 or 64 dots, and it is {width}"
+    if value(node, "repeat_y"):
+        if PAGE % height or height < 8:
+            return f"to share one with repeat_y, the texture's height has to be 512, 256, 128 or 64 dots, and it is {height}"
+    elif height > PAGE - 224:       # the page goes again under the screen
+        return f"to share one, the texture's height has to be {PAGE - 224} dots at most, and it is {height}"
+    return None
+
+
+def picture_maps(node, width, height, line_scroll=True):
+    """A Parallax2D's picture, of that size, as the TileMaps to go under it: one, or one for each band.
+
+    Its tileset is filled up to whole tiles. line_scroll: whether the map can have it, to hold all the bands.
+    """
+    size = 16 if width % 16 == 0 and height % 16 == 0 else 8
+    columns, rows = -(-width // size), -(-height // size)
+    right = 0 if value(node, "repeat_x") else NO_REPEAT // size
+    below = 0 if value(node, "repeat_y") else NO_REPEAT // size
+    cells = [[row * columns + column for column in range(columns)] + [-1] * right for row in range(rows)]
+    cells += [[-1] * (columns + right) for _ in range(below)]
+    strips = bands(node)
+    one = strips and line_scroll and not bands_apart(node, width, height)
+    if one and below:
+        cells = cells[:PAGE // size]
+    whole = {"name": "(texture)", "type": "TileMap", "whole": True,
+             "props": {"tileset": value(node, "texture"), "tile_size": size, "cells": cells}}
+    if not strips:
+        return [whole]
+    if one:
+        return [{**whole, "bands": strips}]
+    way = value(node, "bands")["direction"]
+    across = way == "horizontal"
+    ends = [start for start, _, _ in strips[1:]] + [(len(cells) if across else len(cells[0])) * size]
+    return [{**whole, "name": f"(band {i + 1})", "band": [way, start, end], "own": (across, not across),
+             "autoscroll": (gone, 0) if across else (0, gone),
+             "props": {**whole["props"], "parallax_x" if across else "parallax_y": speed}}
+            for i, ((start, speed, gone), end) in enumerate(zip(strips, ends))]
 
 
 def properties(type_name):

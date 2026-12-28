@@ -11,10 +11,12 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer  # noqa: E402
-from PySide6.QtGui import QDropEvent, QKeyEvent, QMouseEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
-from saturnado_tools import nodes  # noqa: E402
+from PIL import Image  # noqa: E402
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent)
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QMessageBox  # noqa: E402
+from saturnado_tools import fit, nodes  # noqa: E402
 from saturnado_tools.build import build  # noqa: E402
 from saturnado_tools.compiler import Compiler  # noqa: E402
 from saturnado_tools.editor import ResizeMap, Window  # noqa: E402
@@ -230,6 +232,272 @@ class Editor(unittest.TestCase):
         self.window.edit(self.window.document.undo)
         self.assertEqual(cells(), old)
 
+    def test_a_map_is_filled_with_a_whole_picture(self):
+        document = self.window.document
+        document.selected = ()
+        document.add_type("TileMap")
+        self.window.refresh()
+        with self.assertRaisesRegex(ProjectError, "tileset first"):
+            self.window.map_from_picture()
+        self.window.set_prop("tileset", "assets/tiles.png")
+        picture = self.window.viewport.pixmap("assets/tiles.png")
+        columns, rows = picture.width() // 16, picture.height() // 16
+        self.window.map_from_picture()
+        self.assertEqual([tile for row in document.cells() for tile in row], list(range(columns * rows)))
+        self.assertEqual(len(document.cells()), rows)
+        document.set_prop("cells", [[1]])
+        with mock.patch("saturnado_tools.editor.QMessageBox.question", return_value=QMessageBox.No):
+            self.window.map_from_picture()
+        self.assertEqual(document.cells(), [[1]])
+
+    def test_bands_are_cut_moved_and_removed(self):
+        document, view = self.window.document, self.window.viewport
+        QImage(320, 160, QImage.Format_RGB32).save(str(self.folder / "assets/far.png"))
+        document.selected = ()
+        document.add_type("TileMap")
+        self.window.refresh()
+        self.assertNotIn("bands", self.window.fields)
+        document.selected = ()
+        document.add_type("Parallax2D")
+        self.window.refresh()
+        with mock.patch("saturnado_tools.editor.QMessageBox.warning") as warning:
+            self.window.fields["bands"].way.setCurrentText("horizontal")
+            self.app.processEvents()
+        self.assertIn("texture first", warning.call_args[0][2])
+        self.assertEqual(self.window.fields["bands"].way.currentText(), "none")
+        document.set_props({"texture": "assets/far.png", "scroll_x": 25})
+        self.window.refresh()
+        bands = lambda: nodes.value(document.node(), "bands")
+        self.window.fields["bands"].way.setCurrentText("horizontal")
+        self.app.processEvents()
+        self.assertEqual(bands(), {"direction": "horizontal", "list": [[0, 25], [80, 25]]})
+        self.assertFalse(self.window.fields["scroll_x"].isEnabled())
+        self.window.fields["bands"].rows[1][1].setValue(60)
+        self.window.fields["bands"].rows[0][2].setValue(-0.25)
+        self.assertEqual(bands()["list"], [[0, 25, -0.25], [80, 60]])
+        self.window.fields["bands"].rows[0][2].setValue(0)
+        view.repaint()
+        # Its line is dragged, undone as one, and stops at the picture's end.
+        mouse(view, QEvent.MouseButtonPress, self.at(100, 80))
+        mouse(view, QEvent.MouseMove, self.at(100, 90))
+        mouse(view, QEvent.MouseMove, self.at(100, 112))
+        self.assertEqual(bands()["list"], [[0, 25], [112, 60]])
+        self.assertEqual(self.window.fields["bands"].rows[1][0].value(), 112)
+        mouse(view, QEvent.MouseMove, self.at(100, 400))
+        mouse(view, QEvent.MouseButtonRelease, self.at(100, 400))
+        self.assertEqual(bands()["list"][1][0], 159)
+        self.window.edit(document.undo)
+        self.assertEqual(bands()["list"], [[0, 25], [80, 60]])
+        self.assertIn("and it is 320", self.window.fields["bands"].maps.text())
+        self.window.fields["bands"].add()
+        self.assertEqual(bands()["list"], [[0, 25], [80, 60], [120, 60]])
+        self.window.fields["bands"].way.setCurrentText("vertical")
+        self.app.processEvents()
+        self.assertEqual(bands(), {"direction": "vertical", "list": [[0, 25], [106, 60], [213, 60]]})
+        view.repaint()
+        mouse(view, QEvent.MouseButtonPress, self.at(106, 50))
+        mouse(view, QEvent.MouseMove, self.at(96, 50))
+        mouse(view, QEvent.MouseButtonRelease, self.at(96, 50))
+        self.assertEqual(bands()["list"][1], [96, 60])
+        self.window.fields["bands"].remove(0)
+        self.assertEqual(bands()["list"], [[0, 60], [213, 60]])
+        self.window.fields["bands"].remove(1)
+        self.assertEqual(bands(), {})
+        self.assertTrue(self.window.fields["scroll_x"].isEnabled())
+        # With nodes under it, scroll_x is still theirs.
+        document.set_prop("bands", {"direction": "horizontal", "list": [[0, 25], [80, 25]]})
+        document.node()["children"] = [{"name": "Ship", "type": "Sprite2D"}]
+        self.window.refresh()
+        self.assertTrue(self.window.fields["scroll_x"].isEnabled())
+
+    def test_a_scene_dropped_goes_under_the_parallax_chosen(self):
+        document = self.window.document
+        document.selected = ()
+        self.window.edit(lambda: document.add_type("Parallax2D"))
+        chosen = document.selected
+        self.window.fields["autoscroll_x"].setValue(0.25)
+        self.assertEqual(document.node()["props"], {"autoscroll_x": 0.25})
+        self.assertEqual(document.place_for("scenes/coin.scene"), chosen)
+
+    def test_a_node_moves_to_another_parent(self):
+        document = self.window.document
+        document.scene = {"root": {"name": "Level", "type": "Node2D", "children": [
+            {"name": "A", "type": "Timer"},
+            {"name": "Far", "type": "Parallax2D", "props": {"x": 10, "y": 4}, "children": [
+                {"name": "B", "type": "Sprite2D"}, {"name": "In", "type": "Node2D"}]},
+            {"name": "B", "type": "Node2D", "props": {"x": 30}, "children": [{"name": "C", "type": "Area2D"}]}]},
+            "connections": [{"from": "B/C", "signal": "area_entered", "to": "A", "method": "f"},
+                            {"from": "Far/B", "signal": "area_entered", "to": "Far", "method": "f"}]}
+        before = json.dumps(document.scene)
+        names = lambda where: [c["name"] for c in document.node(where).get("children", [])]
+        # Into Far, where there is a B: it is B2, at the same place on the scene, and its child's signal follows.
+        self.assertTrue(document.put((2,), (1,), 1))
+        self.assertEqual((names((1,)), document.selected), (["B", "B2", "In"], (1, 1)))
+        self.assertEqual(document.node()["props"], {"x": 20, "y": -4})
+        self.assertEqual([c["from"] for c in document.scene["connections"]], ["Far/B2/C", "Far/B"])
+        document.undo()
+        self.assertEqual(json.dumps(document.scene), before)
+        # Past what is taken out: Far/In is one place earlier once A goes.
+        document.put((0,), (1, 1), 0)
+        self.assertEqual((names(()), names((0, 1)), document.selected), (["Far", "B"], ["A"], (0, 1, 0)))
+        self.assertEqual(document.scene["connections"][0]["to"], "Far/In/A")
+        document.undo()
+        # Among its own siblings, down and up; beside itself nothing changes.
+        document.put((0,), (), 3)
+        self.assertEqual((names(()), document.selected), (["Far", "B", "A"], (2,)))
+        document.put((2,), (), 1)
+        self.assertEqual((names(()), document.selected), (["Far", "A", "B"], (1,)))
+        self.assertFalse(document.put((1,), (), 1))
+        self.assertFalse(document.put((1,), (), 2))
+        for source, parent in (((0,), (0, 1)), ((0,), (0,)), ((), (0,))):
+            with self.assertRaisesRegex(ProjectError, "inside itself"):
+                document.put(source, parent, 0)
+
+    def test_where_a_drop_in_the_tree_goes(self):
+        document, tree = self.window.document, self.window.tree
+        document.scene = {"root": {"name": "Level", "type": "Node2D", "children": [
+            {"name": "A", "type": "Node2D"},
+            {"name": "Far", "type": "Parallax2D", "children": [{"name": "B", "type": "Node2D"}]}]}, "connections": []}
+        document.selected = (0,)
+        self.window.refresh()
+        root, View = tree.topLevelItem(0), QAbstractItemView
+        a, far = root.child(0), root.child(1)
+        for item, where, wanted in ((far, View.OnItem, ((1,), 1)), (far, View.AboveItem, ((), 1)),
+                                    (far, View.BelowItem, ((1,), 0)), (far.child(0), View.BelowItem, ((1,), 1)),
+                                    (None, View.OnViewport, ((), 2)), (root, View.AboveItem, None),
+                                    (a, View.OnItem, None), (a, View.BelowItem, ((), 1))):
+            self.assertEqual(tree.place(item, where), wanted, (item and item.text(0), where))
+        tree.setCurrentItem(far)
+        self.assertIsNone(tree.place(far.child(0), View.OnItem))
+        tree.setCurrentItem(root)
+        self.assertIsNone(tree.place(a, View.OnItem))
+
+    def test_a_node_is_dragged_in_the_tree(self):
+        window, document, tree = self.window, self.window.document, self.window.tree
+        # With no screen Qt has no drag of its own, whose source this mode asks for: its events are sent here.
+        tree.setDragDropMode(QAbstractItemView.DragDrop)
+        document.scene = {"root": {"name": "Level", "type": "Node2D", "children": [
+            {"name": name, "type": "Node2D"} for name in "ABCD"]}, "connections": []}
+        document.selected = ()
+        window.refresh()
+
+        def item(name):
+            return tree.findItems(name, Qt.MatchExactly | Qt.MatchRecursive)[0]
+
+        def drag(name, over, part):
+            """part: 0 the item's top edge, 0.5 its middle, 1 its bottom edge. True if it can be dropped there."""
+            window.select(tuple(item(name).data(0, Qt.UserRole)))
+            box = tree.visualItemRect(item(over))
+            spot = QPoint(box.center().x(), round(box.top() + part * (box.height() - 1)))
+            data = tree.model().mimeData([tree.indexFromItem(item(name))])
+            here = spot, Qt.CopyAction | Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier
+            view = tree.viewport()
+            QApplication.sendEvent(view, QDragEnterEvent(*here))
+            over_it = QDragMoveEvent(*here)
+            QApplication.sendEvent(view, over_it)
+            if over_it.isAccepted():
+                drop = QDropEvent(QPointF(spot), *here[1:])
+                QApplication.sendEvent(view, drop)
+                self.assertEqual(drop.dropAction(), Qt.IgnoreAction)        # Qt takes no row away by itself
+            else:
+                QApplication.sendEvent(view, QDragLeaveEvent())
+            self.app.processEvents()
+            return over_it.isAccepted()
+
+        def shape(node=None):
+            node = node or document.scene["root"]
+            inside = "".join(shape(c) for c in node.get("children", []))
+            return node["name"] + (f"({inside})" if inside else "")
+        self.assertTrue(drag("C", "A", 0.5))
+        self.assertEqual(shape(), "Level(A(C)BD)")
+        self.assertEqual((tree.currentItem().text(0), tree.currentItem().parent().text(0)), ("C", "A"))
+        self.assertTrue(drag("D", "B", 0))
+        self.assertEqual(shape(), "Level(A(C)DB)")
+        self.assertTrue(drag("B", "A", 1))
+        self.assertEqual(shape(), "Level(A(BC)D)")
+        self.assertTrue(drag("B", "D", 1))
+        self.assertEqual(shape(), "Level(A(C)DB)")
+        self.assertFalse(drag("A", "C", 0.5))
+        self.assertEqual(shape(), "Level(A(C)DB)")
+        self.assertTrue(drag("C", "Level", 0.5))
+        self.assertEqual(shape(), "Level(ADBC)")
+        window.edit(document.undo)
+        self.assertEqual(shape(), "Level(A(C)DB)")
+
+    def test_a_parallax_shows_its_picture(self):
+        document, view = self.window.document, self.window.viewport
+        document.selected = ()
+        self.window.edit(lambda: document.add_type("Parallax2D"))
+        where = document.selected
+        view.repaint()
+        box = lambda: next(b for w, b in view.boxes if w == where)
+        self.assertEqual(box().width(), 8)
+        with mock.patch("saturnado_tools.editor.QFileDialog.getOpenFileName",
+                        return_value=(str(self.folder.resolve() / "assets/tiles.png"), "")):
+            self.window.file_choose("texture", "image")
+        self.app.processEvents()
+        view.repaint()
+        self.assertEqual(document.node()["props"], {"texture": "assets/tiles.png"})
+        self.assertEqual(box().width(), view.pixmap("assets/tiles.png").width())
+        self.window.set_and_show("texture", "")
+        self.app.processEvents()
+        self.assertEqual(document.node()["props"], {})
+
+    def test_a_picture_is_made_to_fit(self):
+        document = self.window.document
+        # Two halves that repeat at 16 and at 32 dots: at 128, each can go on with no join to see.
+        picture = Image.new("RGB", (96, 40))
+        for x in range(96):
+            picture.paste((x % 16 * 8, 0, 0), (x, 0, x + 1, 20))
+            picture.paste((0, x % 32 * 8, 0), (x, 20, x + 1, 40))
+        picture.save(self.folder / "assets/far.png")
+        before = (self.folder / "assets/far.png").read_bytes()
+        document.selected = ()
+        document.add_type("Parallax2D")
+        document.set_props({"texture": "assets/far.png",
+                            "bands": {"direction": "horizontal", "list": [[0, 10], [20, 50]]}})
+        self.window.refresh()
+        panel = lambda: self.window.fields["bands"]
+        self.assertFalse(panel().fit_button.isHidden())
+        panel().fit_button.click()
+        self.app.processEvents()
+        self.assertEqual(nodes.value(document.node(), "texture"), "assets/far_128.png")
+        self.assertIn("one of the scene's 4 maps in all", panel().maps.text())
+        self.assertTrue(panel().fit_button.isHidden())
+        self.assertIn("assets/far_128.png", self.window.project.asset_paths())
+        self.assertEqual((self.folder / "assets/far.png").read_bytes(), before)
+        made = Image.open(self.folder / "assets/far_128.png").convert("RGB")
+        self.assertEqual(made.size, (128, 40))
+        for x in range(128):
+            self.assertEqual((made.getpixel((x, 5)), made.getpixel((x, 30))), ((x % 16 * 8, 0, 0), (0, x % 32 * 8, 0)))
+        # Undone, and pressed again: the copy there is used, not made again.
+        self.window.edit(document.undo)
+        stamp = (self.folder / "assets/far_128.png").stat().st_mtime_ns
+        panel().fit_button.click()
+        self.app.processEvents()
+        self.assertEqual(nodes.value(document.node(), "texture"), "assets/far_128.png")
+        self.assertEqual((self.folder / "assets/far_128.png").stat().st_mtime_ns, stamp)
+        # One of another size is somebody else's.
+        self.window.edit(document.undo)
+        Image.new("RGB", (8, 8)).save(self.folder / "assets/far_128.png")
+        with mock.patch("saturnado_tools.editor.QMessageBox.warning") as warning:
+            panel().fit_button.click()
+            self.app.processEvents()
+        self.assertIn("rename it first", warning.call_args[0][2])
+        self.assertEqual(Image.open(self.folder / "assets/far_128.png").size, (8, 8))
+        # No width helps a picture that is too tall.
+        Image.new("RGB", (96, 300)).save(self.folder / "assets/far.png")
+        self.window.refresh()
+        self.assertTrue(panel().fit_button.isHidden())
+
+    def test_pictures_fit_wider_and_narrower(self):
+        for width, wanted in ((40, 64), (112, 128), (176, 256), (384, 512), (544, 512), (1200, 512)):
+            picture = Image.new("RGBA", (width, 9), (0, 0, 0, 0))
+            picture.paste((200, 0, 0, 255), (3, 2, 20, 9))
+            made = fit.fitted(picture, [0, 4])
+            self.assertEqual(made.size, (wanted, 9))
+            self.assertLessEqual({c for _, c in made.getcolors()}, {c for _, c in picture.getcolors()})
+
     def test_a_tool_finds_the_only_map(self):
         self.window.tools["paint"].setChecked(True)
         self.assertIn("Choose which TileMap", self.window.statusBar().currentMessage())
@@ -320,7 +588,7 @@ class Editor(unittest.TestCase):
         window.edit(document.undo)                              # and undo doesn't bring the old paths back
         self.assertFalse(document.dirty)
         self.assertNotIn("scenes/coin.scene", json.dumps(document.scene))
-        self.assertIn("assets/Ground-1.png", [window.assets.item(i).text() for i in range(window.assets.count())])
+        self.assertIn("assets/Ground-1.png", window.assets.paths())
         project = Project(self.folder)
         self.assertEqual(project.settings["main_scene"], "scenes/start.scene")
         self.assertIn("&scene_flash", (self.folder / "scripts/coin.c").read_text())
@@ -339,10 +607,288 @@ class Editor(unittest.TestCase):
         self.file_rename("scenes/coin.scene", "Coin")           # the same name
         self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()})
 
+    # The Assets tab
+
+    def typed(self, name):
+        return mock.patch("saturnado_tools.assets.QInputDialog.getText", return_value=(name, True))
+
+    def answer(self, button):
+        return mock.patch("saturnado_tools.assets.QMessageBox.question", return_value=button)
+
+    def trash(self):
+        """In place of the system's: the files that went to it."""
+        gone = []
+
+        def go(path):
+            gone.append(path.name)
+            path.rename(self.temporary / f"trash{len(gone)}")
+        patch = mock.patch("saturnado_tools.assets.trash", go)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return gone
+
+    def test_assets_go_to_folders_and_the_scenes_follow(self):
+        window, assets, document = self.window, self.window.assets, self.window.document
+        document.selected = self.find("Goal")
+        window.edit(lambda: document.set_prop("x", 77))         # not saved
+        with self.typed("Back Grounds"):
+            assets.folder_new("assets")
+        self.assertEqual(assets.current(), "assets/Back_Grounds")
+        assets.move("assets/tiles.png", "assets/Back_Grounds/tiles.png")
+        self.assertEqual(assets.current(), "assets/Back_Grounds/tiles.png")
+        self.assertIn("assets/Back_Grounds/tiles.png", json.dumps(document.scene))
+        saved = (self.folder / "scenes/level.scene").read_text()
+        self.assertIn("assets/Back_Grounds/tiles.png", saved)
+        self.assertNotIn('"x": 77', saved)
+        with self.typed("far"):
+            assets.rename("assets/Back_Grounds")
+        self.assertEqual(assets.current(), "assets/far")
+        self.assertTrue((self.folder / "assets/far/tiles.png").is_file())
+        window.edit(document.undo)
+        self.assertFalse(document.dirty)
+        self.assertNotIn("assets/tiles.png", json.dumps(document.scene))
+        for old, new, why in (("assets/far", "assets/far/in", "inside itself"), ("assets/coin.png", "assets/flag.png", "exists"),
+                              ("assets/none.png", "assets/x.png", "not found")):
+            with self.assertRaisesRegex(ProjectError, why):
+                assets.move(old, new)
+        build(Project(self.folder), "host", lambda _: None)
+
+    def test_assets_are_dragged_and_dropped(self):
+        assets = self.window.assets
+        self.window.files.setCurrentWidget(assets)
+        (self.folder / "assets/far").mkdir()
+        outside = self.temporary / "My Sky.PNG"
+        Image.new("RGB", (16, 16)).save(outside, "PNG")
+        assets.fill()
+        self.app.processEvents()
+        place = lambda path: QPointF(assets.tree.visualItemRect(
+            next(i for i in assets.items() if i.data(0, Qt.UserRole) == path)).center())
+
+        def drop(point, source, *files):
+            data = QMimeData()
+            data.setUrls([QUrl.fromLocalFile(str(f)) for f in files])
+            event = QDropEvent(point, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
+            with mock.patch.object(QDropEvent, "source", lambda _: source, create=True):
+                assets.tree.dropEvent(event)
+            self.app.processEvents()
+        drop(place("assets/far"), None, outside)
+        self.assertIn("assets/far/My_Sky.png", assets.paths())
+        self.assertTrue(outside.is_file())
+        assets.select("assets/coin.png")
+        drop(place("assets/far/My_Sky.png"), assets.tree)       # on a file: its folder
+        self.assertIn("assets/far/coin.png", assets.paths())
+        self.assertIn("assets/far/coin.png", (self.folder / "scenes/coin.scene").read_text())
+        assets.select("assets/far")
+        drop(place("assets/far/coin.png"), assets.tree)         # into itself: nothing
+        self.assertTrue((self.folder / "assets/far/coin.png").is_file())
+
+    def test_assets_are_added_replaced_and_left_out(self):
+        assets, gone = self.window.assets, self.trash()
+        outside = self.temporary / "coin.png"
+        Image.new("RGB", (24, 8), (255, 0, 0)).save(outside)
+        before = (self.folder / "assets/coin.png").read_bytes()
+        with self.answer(QMessageBox.No):
+            self.assertEqual(assets.add([outside], "assets"), [])
+        self.assertEqual((self.folder / "assets/coin.png").read_bytes(), before)
+        with self.answer(QMessageBox.Yes):
+            self.assertEqual(assets.add([outside], "assets"), ["assets/coin.png"])
+        self.assertEqual((self.folder / "assets/coin.png").read_bytes(), outside.read_bytes())
+        self.assertEqual(gone, ["coin.png"])
+        self.assertIn("24x8, 1 colour,", assets.known["assets/coin.png"][3])
+        notes = self.temporary / "notes.txt"
+        notes.write_text("x")
+        with self.assertRaisesRegex(ProjectError, "Left out: notes.txt"):
+            assets.add([notes], "assets")
+        # One already here isn't copied over itself.
+        self.assertEqual(assets.add([self.folder / "assets/coin.png"], "assets"), ["assets/coin.png"])
+        self.assertEqual((self.folder / "assets/coin.png").read_bytes(), outside.read_bytes())
+        # A property's file from outside the project comes in by itself.
+        other = self.temporary / "other.png"
+        Image.new("RGB", (16, 16)).save(other)
+        self.window.select(self.find("Ground"))
+        with mock.patch("saturnado_tools.editor.QFileDialog.getOpenFileName", return_value=(str(other), "")):
+            self.window.file_choose("tileset", "image")
+        self.assertEqual(self.window.document.node()["props"]["tileset"], "assets/other.png")
+
+    def test_an_asset_deleted_tells_who_uses_it(self):
+        window, assets, gone = self.window, self.window.assets, self.trash()
+        window.files.setCurrentWidget(assets)
+        nodes_before = len(window.document.scene["root"]["children"])
+        assets.select("assets/tiles.png")
+        self.assertIn("Used by", assets.details.text())
+        self.assertIn("Ground (level)", assets.details.text())
+        with self.answer(QMessageBox.No) as question:
+            assets.delete("assets/tiles.png")
+        self.assertIn("Ground (level)", question.call_args[0][2])
+        self.assertEqual(gone, [])
+        assets.duplicate("assets/tiles.png")
+        assets.duplicate("assets/tiles.png")
+        self.assertEqual(assets.current(), "assets/tiles_3.png")
+        self.assertIn("No scene uses it", assets.details.text())
+        # The Delete key is for the list that has the focus, and not for the node chosen.
+        window.activateWindow()
+        window.select(self.find("Goal"))
+        assets.tree.setFocus()
+        self.app.processEvents()
+        self.assertTrue(window.asset_chosen())
+        with self.answer(QMessageBox.Yes) as question:
+            window.delete_start()
+        self.assertNotIn("In use", question.call_args[0][2])
+        self.assertEqual(gone, ["tiles_3.png"])
+        self.assertNotIn("assets/tiles_3.png", assets.paths())
+        self.assertEqual(len(window.document.scene["root"]["children"]), nodes_before)
+        # One used only by what isn't saved yet is in use too.
+        window.document.selected = self.find("Ground")
+        window.edit(lambda: window.document.set_prop("tileset", "assets/tiles_2.png"))
+        self.assertEqual(assets.uses(["assets/tiles_2.png"]), [("scenes/level.scene", "Ground")])
+
+    def test_files_moved_outside_are_found(self):
+        window, assets, document = self.window, self.window.assets, self.window.document
+        self.assertEqual(assets.lost_files(), {})
+        self.assertTrue(assets.lost.isHidden())
+        document.selected = self.find("Goal")
+        window.edit(lambda: document.set_prop("x", 77))         # not saved
+        folder = self.folder / "assets"
+        for sub in ("a", "b"):
+            (folder / sub).mkdir()
+        (folder / "tiles.png").rename(folder / "a/tiles.png")
+        (folder / "jump.wav").rename(folder / "b/jump.wav")
+        shutil.copy(folder / "coin.png", folder / "a/coin.png")     # two of that name: which one isn't known
+        (folder / "coin.png").rename(folder / "b/coin.png")
+        assets.fill()
+        self.assertEqual(assets.lost_files(), {
+            "assets/tiles.png": "assets/a/tiles.png", "assets/jump.wav": "assets/b/jump.wav", "assets/coin.png": None})
+        self.assertFalse(assets.lost.isHidden())
+        self.assertIn("Ground (level)", assets.lost.text())
+        self.assertIn("2 of 3", assets.find_button.text())
+        assets.find_button.click()
+        self.assertEqual(assets.lost_files(), {"assets/coin.png": None})
+        self.assertTrue(assets.find_button.isHidden())
+        saved = (self.folder / "scenes/level.scene").read_text()
+        self.assertIn("assets/a/tiles.png", saved)
+        self.assertNotIn('"x": 77', saved)
+        self.assertIn("assets/a/tiles.png", json.dumps(document.scene))
+        window.edit(document.undo)
+        self.assertFalse(document.dirty)
+        (folder / "a/coin.png").unlink()
+        assets.fill()
+        assets.find_button.click()
+        self.assertTrue(assets.lost.isHidden())
+        build(Project(self.folder), "host", lambda _: None)
+
+    def test_the_assets_are_found_and_kept_up_to_date(self):
+        assets = self.window.assets
+        (self.folder / "assets/far").mkdir()
+        shutil.copy(self.folder / "assets/coin.png", self.folder / "assets/far/moon.png")
+        (self.folder / "assets/broken.png").write_text("not a picture")
+        assets.fill()
+        self.assertIn("can't be read", assets.known["assets/broken.png"][3])
+        assets.filter.setText("MOO")
+        shown = [i.data(0, Qt.UserRole) for i in assets.items() if not i.isHidden()]
+        self.assertEqual(shown, ["assets/far", "assets/far/moon.png"])
+        assets.filter.clear()
+        assets.select("assets/far")
+        menu = [a.text() for a in assets.menu(assets.tree.visualItemRect(assets.tree.currentItem()).center()).actions()]
+        self.assertIn("Delete...", menu)
+        # A folder closed stays so when the list is made again.
+        assets.tree.currentItem().setExpanded(False)
+        shutil.copy(self.folder / "assets/coin.png", self.folder / "assets/new.png")
+        QApplication.sendEvent(self.window, QEvent(QEvent.WindowActivate))
+        self.app.processEvents()
+        self.assertIn("assets/new.png", assets.paths())
+        self.assertFalse(assets.tree.currentItem().isExpanded())
+
     def test_a_scene_cannot_go_inside_itself(self):
         self.window.open("scenes/coin.scene")
         with self.assertRaises(ProjectError):
             self.window.document.add_instance("scenes/level.scene")
+
+    # The Sprite frames panel
+
+    def frames_panel(self):
+        self.window.open("scenes/player.scene")
+        self.window.select(self.find("Sprite"))
+        self.app.processEvents()
+        panel = self.window.sprite_frames
+        self.assertEqual(panel.pages.currentIndex(), 1)
+        return panel
+
+    def animations(self):
+        return self.window.document.node()["props"]["animations"]
+
+    def test_frames_are_added_moved_and_removed(self):
+        panel, before = self.frames_panel(), dict(self.animations())
+        panel.animation_new()
+        self.assertEqual(self.animations()["new"]["frames"], [])
+        at = lambda frames, place: QPointF(frames.box(place).center())
+        click(panel.sheet, at(panel.sheet, 0))
+        click(panel.sheet, at(panel.sheet, 2), keys=Qt.ShiftModifier)
+        self.assertEqual(self.animations()["new"], {"first": 0, "count": 3, "ticks": 8, "loop": True})
+        click(panel.sheet, at(panel.sheet, 1))
+        self.assertEqual(self.animations()["new"]["frames"], [0, 1, 2, 1])
+        mouse(panel.strip, QEvent.MouseButtonPress, at(panel.strip, 0))
+        mouse(panel.strip, QEvent.MouseMove, at(panel.strip, 2))
+        mouse(panel.strip, QEvent.MouseButtonRelease, at(panel.strip, 2))
+        self.assertEqual(self.animations()["new"]["frames"], [1, 2, 0, 1])
+        click(panel.strip, at(panel.strip, 1), Qt.RightButton)
+        self.assertEqual(self.animations()["new"]["frames"], [1, 0, 1])
+        for _ in range(6):
+            self.window.edit(self.window.document.undo)
+        self.assertEqual(self.animations(), before)
+
+    def test_delete_takes_the_frame_and_not_the_node(self):
+        panel = self.frames_panel()
+        node = self.window.document.selected
+        panel.animation_new([0, 1, 0])
+        for widget in (panel.strip, panel.names):
+            asked = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_Delete, Qt.NoModifier)
+            asked.ignore()
+            QApplication.sendEvent(widget, asked)
+            self.assertTrue(asked.isAccepted())
+        click(panel.strip, QPointF(panel.strip.box(1).center()))
+        QApplication.sendEvent(panel.strip, QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+        self.assertEqual(self.animations()["new"]["frames"], [0, 0])
+        QApplication.sendEvent(panel.names, QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+        self.assertNotIn("new", self.animations())
+        self.assertEqual(self.window.document.selected, node)
+
+    def test_an_animation_renamed_keeps_autoplay_and_tells_of_the_scripts(self):
+        panel = self.frames_panel()
+        old = self.window.document.node()["props"]["autoplay"]
+        script = self.folder / "scripts/player.c"
+        script.write_text(script.read_text() + f'\n/* sprite_play(x, "{old}") */\n')
+        panel.rename(old, "calm")
+        self.assertEqual(self.window.document.node()["props"]["autoplay"], "calm")
+        self.assertIn("player.c", self.window.log.toPlainText())
+        for bad in ("", "two words", 'quo"te'):
+            panel.rename("calm", bad)
+        self.assertIn("calm", self.animations())
+        self.window.edit(self.window.document.undo)
+        self.assertEqual(self.window.document.node()["props"]["autoplay"], old)
+
+    def test_the_speed_undoes_as_one_and_shows_in_the_preview(self):
+        panel = self.frames_panel()
+        panel.animation_new([0, 1], loop=False)
+        for ticks in (9, 10, 30):
+            panel.ticks.setValue(ticks)
+        preview = panel.preview
+        preview.show_step(0)
+        preview.advance(499)
+        self.assertEqual(preview.step, 0)
+        preview.advance(501)
+        self.assertEqual(preview.step, 1)
+        preview.advance(600)
+        self.assertEqual(preview.step, 1, "the last one stays a little when it doesn't loop")
+        self.window.edit(self.window.document.undo)
+        self.assertEqual(self.animations()["new"]["ticks"], 8)
+
+    def test_the_picture_is_cut_only_as_the_saturn_can(self):
+        panel = self.frames_panel()
+        for box, step in ((panel.columns, 8), (panel.rows, 1)):
+            self.assertTrue(all(box.itemData(i) % step == 0 for i in range(box.count())))
+        panel.cut("frame_w", 8)
+        self.assertEqual(self.window.document.node()["props"]["frame_w"], 8)
+        self.assertEqual(panel.columns.currentData(), 8)
 
     def test_what_it_saves_compiles(self):
         document = self.window.document

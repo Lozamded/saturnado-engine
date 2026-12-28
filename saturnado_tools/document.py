@@ -118,7 +118,7 @@ class Document:
     def place_for(self, path):
         """Where a scene dropped on the view goes: in the plain node chosen, else beside the others of its kind."""
         node = self.node()
-        if self.selected and node.get("type") in ("Node", "Node2D"):
+        if self.selected and node.get("type") in ("Node", "Node2D", "Parallax2D"):
             return self.selected
         found = ()
 
@@ -185,6 +185,44 @@ class Document:
             siblings[i], siblings[i + step] = siblings[i + step], siblings[i]
             self.selected = self.selected[:-1] + (i + step,)
 
+    def put(self, source, parent, number):
+        """Takes a node to a place among another's children (or its own parent's), as they are before it goes.
+
+        It stays where it is on the scene, and its signals follow it. True if anything changed.
+        """
+        if not source or parent[:len(source)] == source:
+            raise ProjectError("A node can't go inside itself")
+        depth, last = len(source) - 1, source[-1]
+        same = parent == source[:-1]
+        if same and number in (last, last + 1):
+            return False
+        self.checkpoint()
+        old, (x, y) = self.name_path(source), self.position(source)
+        node = self.node(source[:-1])["children"].pop(last)
+        # What came after it is a place earlier now.
+        if same and number > last:
+            number -= 1
+        elif parent[:depth] == source[:-1] and len(parent) > depth and parent[depth] > last:
+            parent = parent[:depth] + (parent[depth] - 1,) + parent[depth + 1:]
+        above = self.node(parent)
+        node["name"] = self._unique(above, node["name"])
+        above.setdefault("children", []).insert(number, node)
+        self.selected = parent + (number,)
+        if not same:
+            now = self.position(self.selected)
+            for name, moved in (("x", x - now[0]), ("y", y - now[1])):
+                if moved:
+                    value = round(float(nodes.value(self.resolved(node), name)) + moved, 3)
+                    self._set_prop(name, int(value) if value == int(value) else value)
+            self._connections_follow(old, self.name_path(self.selected))
+        return True
+
+    def _connections_follow(self, old, new):
+        for c in self.scene["connections"]:
+            for end in ("from", "to"):
+                if c[end] == old or c[end].startswith(old + "/"):
+                    c[end] = new + c[end][len(old):]
+
     def rename(self, name):
         node = self.node()
         name = name.strip().replace("/", "_")
@@ -195,15 +233,19 @@ class Document:
         if self.selected:
             name = self._unique(self.node(self.selected[:-1]), name, node)
         node["name"] = name
-        new = self.name_path(self.selected)
         if self.selected:
-            for c in self.scene["connections"]:
-                for end in ("from", "to"):
-                    if c[end] == old or c[end].startswith(old + "/"):
-                        c[end] = new + c[end][len(old):]
+            self._connections_follow(old, self.name_path(self.selected))
 
     def set_prop(self, name, value, key=None):
+        self.set_props({name: value}, key)
+
+    def set_props(self, values, key=None):
+        """Several at once, undone as one."""
         self.checkpoint(key)
+        for name, value in values.items():
+            self._set_prop(name, value)
+
+    def _set_prop(self, name, value):
         node = self.node()
         base = self.base(node)
         plain = nodes.value(base, name) if base else nodes.properties(node["type"])[name]["default"]

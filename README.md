@@ -143,12 +143,46 @@ A new node is called as its type. To give it a name of its own, choose it and wr
 inspector, or press **F2**. Signals follow the new name; scripts that look for the old one, as `$("Sprite")`, are listed in
 the Output panel for you to change.
 
+## Move nodes in the scene tree
+
+Drag a node onto another to put it inside, or between two to change its order: a line shows where it goes. It stays at the same
+place on the screen, its children and signals go with it, and Ctrl+Z puts it back. Scripts that name it, as `$("../Door")`, are
+listed in the Output panel, for you to change its path.
+
+**Ctrl+Up** and **Ctrl+Down** move it one place among those beside it.
+
+## Manage the assets
+
+The **Assets** tab has the project's pictures (PNG) and sounds (WAV). Choose one to see its size, its colours and which nodes use it.
+
+- **Add files**: press **Import...**, or drop them on the list from the file manager. They are copied into the project.
+- **Folders**: **New folder** makes one. Drag a file to it, or right click the file and choose **Move to**.
+- **Right click** a file to open, duplicate, rename, move or delete it. **F2**, **Ctrl+D** and **Del** work too, for the file if this
+  list was clicked last, and for the node if not.
+- **Delete** says first who uses it, and moves it to the system's trash.
+
+What is renamed or moved here, folders too, the scenes follow. If you move files with the file manager instead, the scenes
+lose them, and the tab says which: **Find them** looks for them by name in the other folders, and the scenes use those.
+
 ## Rename files
 
 The **Scenes**, **Scripts** and **Assets** tabs list the project's files. To rename one, right click it and choose
 **Rename...**, or click it and press **F2**. The scenes that use it follow the new name, and so do the main scene and each
 `scene_name` in the scripts. Rename them here and not in the file manager, which leaves the scenes with the old name. There is
 no undo for it: rename it back.
+
+## Animate sprites
+
+Choose an AnimatedSprite2D: its animations open in the **Sprite frames** panel, at the bottom.
+
+1. Choose its **texture** in the inspector, and in the panel how many frames the picture has across and down.
+2. Press **New** and type a name.
+3. Click the picture's frames in the order they play; Shift+click adds all up to one. A frame can be used more than once.
+
+In the strip above, drag a frame to move it; **Del** or a right click takes it away. The preview plays at the Saturn's speed
+(NTSC): **Ticks a frame** is how long each one is seen, in 1/60 of a second. **Autoplay** (▶) is the one that plays when the
+scene starts; a script plays any with `sprite_play(me->sprite, "walk")`. If you rename one, the Output panel says which scripts have
+the old name.
 
 ## Draw levels in the editor
 
@@ -167,6 +201,53 @@ changes any side. A right click on a tile in the inspector makes it solid, or no
 To place coins, enemies and the like, drag their scene from the **Scenes** list onto the view; hold Ctrl to snap to 8
 dots. It goes beside the others of its kind, or in the plain node chosen.
 
+## Add a background
+
+1. Add a TileMap and move it up with **Ctrl+Up**, before the level's: what comes first is drawn behind.
+2. Choose the picture as its **tileset**, with sides that are multiples of 16, and press **Fill with the whole picture**.
+3. Set **parallax_x** to 25: it moves at a quarter of the camera's speed, and looks far away. **parallax_y** 0 keeps it still up and
+   down.
+
+A map repeats on every side, so a picture whose left and right ends match covers a level of any length. The editor shows it once.
+
+### Things far away
+
+A **Parallax2D** is a background with its own speed. Choose its picture in **texture**: it repeats to the left and right, and up and
+down too with **repeat_y**. **scroll_x** and **scroll_y** are the % of the camera's movement, and **autoscroll_x** and
+**autoscroll_y** its movement by itself, in dots a frame. Move it with **Ctrl+Up** before the level's TileMap, to be behind it, and don't
+put it in a CanvasLayer, which stays still on the screen.
+
+It gives its speed to all the nodes under it, sprites too: a ship or a bird in the distance. Drag nodes into it in the scene tree; or,
+with it chosen, add them with **+ Node** or drop a scene on the view. The texture can be left empty.
+
+It is for scenery: areas and bodies under it still touch where they are in the level, not where they are seen. A sprite
+passes once. The texture takes one of the scene's 4 TileMaps, and so does each TileMap under it.
+
+### Bands
+
+Parts of one picture can move at their own speed, like a sky and a sea. Choose the Parallax2D that has it as its
+texture, and in **bands**:
+
+1. Choose **horizontal** (strips one over another, each with its own speed across) or **vertical** (side by side, each with its
+   own speed up and down).
+2. Drag the red lines in the view to where each band starts, or write the dot.
+3. Give each its **speed**: 0 stays still on the screen, 100 moves with the level. **Add band** cuts the last one in two.
+4. For a band that moves by itself, like clouds, set its **autoscroll**, in dots a frame: -0.25 is a slow drift to the left.
+
+Up to 16 horizontal bands share **one** of the scene's 4 TileMaps, if the picture fits the Saturn's line scroll: **512, 256, 128 or
+64 dots wide**, up to 288 tall, with **repeat_x**, and among the scene's first two maps. If not, each band takes a TileMap of its own:
+the inspector and the build say why. **Make it fit** makes a copy of the picture at a width that does, and uses it: look at how
+it joins, above all if it has houses or trees. Each vertical band always takes one. With those turn on **repeat_y**, or they leave a gap as they
+go up and down.
+
+**scroll_x** (or **scroll_y**, if the bands are vertical) is then only for the nodes under it, and its autoscroll moves all the bands.
+
+## Follow the player with a camera
+
+Open the player's scene and add a Camera2D under its first node: the view follows it. Turn on **limit_to_map** and it stops at
+the TileMap's last tiles, however long you draw the level; without it, it stops at the four limits. **smoothing** 3 is a
+soft start and stop, and 0 none.
+
 ## A project
 
 | | |
@@ -177,7 +258,7 @@ dots. It goes beside the others of its kind, or in the plain node chosen.
 | `assets/` | PNG and WAV |
 
 Nodes: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer. Their properties are in `saturnado_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Their properties are in `saturnado_tools/nodes.py`.
 
 ## A script
 

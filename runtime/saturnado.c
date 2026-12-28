@@ -42,6 +42,8 @@ static uint32_t _seed = 0x2F6E2B1;
 #define SOUNDS_MAX	32
 static Sprite _sprites[TEXTURES_MAX];
 static bool _sprite_loaded[TEXTURES_MAX];
+#define LINE_MAPS		2	/* the maps with line scroll: NBG0 and NBG1 */
+
 static TileMap _maps[GAME_TILE_MAPS_MAX];
 static int _map_resource[GAME_TILE_MAPS_MAX];
 static int _map_count;
@@ -154,6 +156,15 @@ _def_load(const NodeDef *def)
 		const TileMapDef * const map = def->data;
 
 		setTileMapFront(*_tile_map(map->resource), map->front);
+		if (map->band_count > 0) {
+			/* The first time places the maps again with the display off, so it goes with the load. */
+			static const int still[GAME_LINE_SCROLL_LINES];
+
+			if (_tile_map(map->resource)->index >= LINE_MAPS) {
+				saturnado_panic("A Parallax2D with bands has to be one of the first two maps loaded", NULL);
+			}
+			setTileMapLineScroll(*_tile_map(map->resource), still);
+		}
 		break;
 	}
 #ifdef SATURNADO_SOUND
@@ -256,6 +267,12 @@ _dying(const Node *node)
 	return false;
 }
 
+static uint16_t
+_animation_frame(const AnimationDef *animation, int step)
+{
+	return (animation->frames != NULL) ? animation->frames[step] : (uint16_t)(animation->first + step);
+}
+
 static Node *
 _node_new(const NodeDef *def, Node *parent)
 {
@@ -306,7 +323,7 @@ _node_new(const NodeDef *def, Node *parent)
 		node->sprite.flip_h = sprite->flip_h;
 		node->sprite.animation = sprite->autoplay;
 		if (sprite->autoplay >= 0) {
-			node->sprite.frame = sprite->animations[sprite->autoplay].first;
+			node->sprite.frame = _animation_frame(&sprite->animations[sprite->autoplay], 0);
 		}
 		break;
 	}
@@ -332,6 +349,15 @@ _node_new(const NodeDef *def, Node *parent)
 	}
 	case AREA_2D:
 		node->area.monitoring = true;
+		break;
+	case TILE_MAP:
+		node->autoscroll.speed_x = (((const TileMapDef *)def->data)->band_count > 0) ? 1 :
+		    ((const TileMapDef *)def->data)->autoscroll_x;
+		node->autoscroll.speed_y = ((const TileMapDef *)def->data)->autoscroll_y;
+		break;
+	case PARALLAX_2D:
+		node->autoscroll.speed_x = ((const ParallaxDef *)def->data)->autoscroll_x;
+		node->autoscroll.speed_y = ((const ParallaxDef *)def->data)->autoscroll_y;
 		break;
 	case TIMER:
 		if (((const TimerDef *)def->data)->autostart) {
@@ -612,7 +638,8 @@ sprite_play(Node *node, const char *name)
 		}
 		if ((node->sprite.animation != i) || node->sprite.finished) {
 			node->sprite.animation = (int8_t)i;
-			node->sprite.frame = def->animations[i].first;
+			node->sprite.step = 0;
+			node->sprite.frame = _animation_frame(&def->animations[i], 0);
 			node->sprite.ticks = 0;
 			node->sprite.finished = false;
 		}
@@ -642,14 +669,16 @@ _sprite_process(Node *node)
 		return;
 	}
 	node->sprite.ticks = 0;
-	if (node->sprite.frame + 1 < animation->first + animation->count) {
-		node->sprite.frame++;
+	if (node->sprite.step + 1 < animation->count) {
+		node->sprite.step++;
 	} else if (animation->loop) {
-		node->sprite.frame = animation->first;
+		node->sprite.step = 0;
 	} else {
 		node->sprite.finished = true;
 		signal_emit(node, SIGNAL_ANIMATION_FINISHED, node);
+		return;
 	}
+	node->sprite.frame = _animation_frame(animation, node->sprite.step);
 }
 
 void
@@ -962,6 +991,54 @@ _clamp(int value, int low, int high)
 	return (value > high) ? ((high < low) ? low : high) : (value < low) ? low : value;
 }
 
+static bool
+_in_parallax(const Node *node)
+{
+	for (; node != NULL; node = node->parent) {
+		if (node->type == PARALLAX_2D) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The box around the TileMaps that move with the world; the camera's own limits if there is none. */
+static void
+_map_limits(const CameraDef *def, int *left, int *top, int *right, int *bottom)
+{
+	bool found = false;
+
+	*left = def->left, *top = def->top, *right = def->right, *bottom = def->bottom;
+	if (!def->limit_to_map) {
+		return;
+	}
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		const Node * const node = &_nodes[i];
+
+		if ((node->flags != FLAG_USED) || (node->type != TILE_MAP)) {
+			continue;
+		}
+
+		const TileMapDef * const map = node->def->data;
+		const TileMapResource * const resource = &_project->tile_maps[map->resource];
+
+		if ((map->parallax_x != 256) || (map->parallax_y != 256) || (resource->used_width == 0) ||
+		    (map->autoscroll_x != 0) || (map->autoscroll_y != 0) || _in_parallax(node)) {
+			continue;
+		}
+
+		const int x = fx_to_int(global_x(node)), y = fx_to_int(global_y(node));
+		const int end_x = x + resource->used_width * resource->tile_size;
+		const int end_y = y + resource->used_height * resource->tile_size;
+
+		*left = (!found || (x < *left)) ? x : *left;
+		*top = (!found || (y < *top)) ? y : *top;
+		*right = (!found || (end_x > *right)) ? end_x : *right;
+		*bottom = (!found || (end_y > *bottom)) ? end_y : *bottom;
+		found = true;
+	}
+}
+
 /* The world's dot at the screen's top left. */
 static void
 _view(int *view_x, int *view_y)
@@ -984,8 +1061,16 @@ _view(int *view_x, int *view_y)
 		_camera->camera.x += (target_x - _camera->camera.x) >> def->smoothing;
 		_camera->camera.y += (target_y - _camera->camera.y) >> def->smoothing;
 	}
-	*view_x = _clamp(fx_to_int(_camera->camera.x) - GAME_WIDTH / 2, def->left, def->right - GAME_WIDTH);
-	*view_y = _clamp(fx_to_int(_camera->camera.y) - GAME_HEIGHT / 2, def->top, def->bottom - GAME_HEIGHT);
+
+	int left, top, right, bottom;
+
+	_map_limits(def, &left, &top, &right, &bottom);
+	/* What it follows, in whole dots, less how far behind it is: rounding the view alone, what it follows would tremble. */
+	const int x = fx_to_int(target_x) - fx_to_int(target_x - _camera->camera.x);
+	const int y = fx_to_int(target_y) - fx_to_int(target_y - _camera->camera.y);
+
+	*view_x = _clamp(x - GAME_WIDTH / 2, left, right - GAME_WIDTH);
+	*view_y = _clamp(y - GAME_HEIGHT / 2, top, bottom - GAME_HEIGHT);
 }
 
 /* The frame. */
@@ -1000,6 +1085,11 @@ _process(Node *node)
 	case TIMER:
 		_timer_process(node);
 		break;
+	case TILE_MAP:
+	case PARALLAX_2D:
+		node->autoscroll.x += node->autoscroll.speed_x;
+		node->autoscroll.y += node->autoscroll.speed_y;
+		break;
 	default:
 		break;
 	}
@@ -1013,9 +1103,70 @@ _process(Node *node)
 	}
 }
 
-/* x, y: the parent's place. view: what the camera takes off, 0 under a CanvasLayer. */
+/*
+ * What the camera takes off, 0 under a CanvasLayer, and how far a Parallax2D above has gone by itself. In dots.
+ * camera: the same as x and y, whatever Parallax2D there is above.
+ */
+typedef struct View { int x, y, gone_x, gone_y, camera_x, camera_y; } View;
+
+/*
+ * A map repeats, so one that has gone further than drawTileMap takes is drawn a whole number of maps nearer. That number
+ * leaves its tiles at the same places of the VDP2's page of 512 dots, where it can: a jump then rewrites them as they were.
+ */
+static int
+_map_place(int at, int size)
+{
+	if ((at > -32000) && (at < 32000)) {
+		return at;
+	}
+	while (((size & 511) != 0) && (size <= 16000 / 2)) {
+		size *= 2;
+	}
+	return at % size;
+}
+
+/*
+ * A map with its bands: the map stays at the screen's left, and each line of the screen moves as the band of the picture
+ * that it shows. x, y: the map's place, before the camera takes its part of x.
+ */
 static void
-_collect(Node *node, fx x, fx y, int view_x, int view_y)
+_bands_draw(const Node *node, int x, int y, int camera_x)
+{
+	const TileMapDef * const def = node->def->data;
+	const TileMapResource * const resource = &_project->tile_maps[def->resource];
+	const int width = resource->width * resource->tile_size;
+	const int height = resource->height * resource->tile_size;
+	static int offsets[GAME_LINE_SCROLL_LINES];
+	int row = -y % height;
+	int band = 0;
+
+	if (row < 0) {
+		row += height;
+	}
+	while ((band + 1 < def->band_count) && (def->bands[band + 1].start <= row)) {
+		band++;
+	}
+	for (int line = 0; line < GAME_LINE_SCROLL_LINES;) {
+		const BandDef * const strip = &def->bands[band];
+		const int end = (band + 1 < def->band_count) ? def->bands[band + 1].start : height;
+		const int gone = (int)((strip->autoscroll * node->autoscroll.x) >> 16);
+		const int offset = (x - ((camera_x * strip->speed) >> 8) + gone) % width;
+
+		for (; (row < end) && (line < GAME_LINE_SCROLL_LINES); row++) {
+			offsets[line++] = offset;
+		}
+		if (++band == def->band_count) {
+			band = 0;
+			row = 0;
+		}
+	}
+	drawTileMap(*_tile_map(def->resource), 0, _map_place(y, height));
+	setTileMapLineScroll(*_tile_map(def->resource), offsets);
+}
+
+/* x, y: the parent's place. */
+static void
+_collect(Node *node, fx x, fx y, View view)
 {
 	if (!node->visible) {
 		return;
@@ -1025,14 +1176,33 @@ _collect(Node *node, fx x, fx y, int view_x, int view_y)
 
 	switch (node->type) {
 	case CANVAS_LAYER:
-		view_x = 0;
-		view_y = 0;
+		view = (View){ 0 };
 		break;
+	case PARALLAX_2D: {
+		const ParallaxDef * const def = node->def->data;
+
+		view.x = (view.x * def->scroll_x) >> 8;
+		view.y = (view.y * def->scroll_y) >> 8;
+		view.gone_x += (int)(node->autoscroll.x >> 16);
+		view.gone_y += (int)(node->autoscroll.y >> 16);
+		break;
+	}
 	case TILE_MAP: {
 		const TileMapDef * const def = node->def->data;
+		const TileMapResource * const resource = &_project->tile_maps[def->resource];
+		const int camera_x = def->own_x ? view.camera_x : view.x;
+		const int camera_y = def->own_y ? view.camera_y : view.y;
+		const int map_x = fx_to_int(x) - ((camera_x * def->parallax_x) >> 8) + view.gone_x +
+		    (int)(node->autoscroll.x >> 16);
+		const int map_y = fx_to_int(y) - ((camera_y * def->parallax_y) >> 8) + view.gone_y +
+		    (int)(node->autoscroll.y >> 16);
 
-		drawTileMap(*_tile_map(def->resource), fx_to_int(x) - ((view_x * def->parallax_x) >> 8),
-		    fx_to_int(y) - ((view_y * def->parallax_y) >> 8));
+		if (def->band_count > 0) {
+			_bands_draw(node, fx_to_int(x) + view.gone_x, map_y, view.camera_x);
+			break;
+		}
+		drawTileMap(*_tile_map(def->resource), _map_place(map_x, resource->width * resource->tile_size),
+		    _map_place(map_y, resource->height * resource->tile_size));
 		break;
 	}
 	case SPRITE_2D:
@@ -1046,14 +1216,14 @@ _collect(Node *node, fx x, fx y, int view_x, int view_y)
 			_items[i] = _items[i - 1];
 			i--;
 		}
-		_items[i] = (DrawItem){ node, fx_to_int(x) - view_x, fx_to_int(y) - view_y };
+		_items[i] = (DrawItem){ node, fx_to_int(x) - view.x + view.gone_x, fx_to_int(y) - view.y + view.gone_y };
 		break;
 	}
 	default:
 		break;
 	}
 	for (Node *child = node->first_child; child != NULL; child = child->next) {
-		_collect(child, x, y, view_x, view_y);
+		_collect(child, x, y, view);
 	}
 }
 
@@ -1065,7 +1235,7 @@ _draw(void)
 	_view(&view_x, &view_y);
 	_item_count = 0;
 	if (_root != NULL) {
-		_collect(_root, 0, 0, view_x, view_y);
+		_collect(_root, 0, 0, (View){ view_x, view_y, 0, 0, view_x, view_y });
 	}
 	for (int i = 0; i < _item_count; i++) {
 		const Node * const node = _items[i].node;

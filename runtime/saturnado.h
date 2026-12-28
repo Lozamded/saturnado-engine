@@ -101,12 +101,13 @@ typedef struct Script {
 /* Node types. */
 typedef enum NodeType {
 	NODE, NODE_2D, SPRITE_2D, ANIMATED_SPRITE_2D, TILE_MAP, CAMERA_2D, CANVAS_LAYER, LABEL, COLOR_RECT,
-	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER
+	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER, PARALLAX_2D
 } NodeType;
 
 /* What the scene compiler writes: const tables, read from the disc's program as they are. */
 typedef struct AnimationDef {
 	const char *name;
+	const uint16_t *frames;		/* NULL: count frames in a row from first */
 	uint16_t first, count, ticks;
 	bool loop;
 } AnimationDef;
@@ -120,15 +121,32 @@ typedef struct SpriteDef {
 	const AnimationDef *animations;
 } SpriteDef;
 
+/* A strip of a Parallax2D's texture, from its start to the next one's. */
+typedef struct BandDef {
+	uint16_t start;				/* its first line of the picture */
+	uint16_t speed;				/* 256 moves with the camera, 0 stays */
+	fx autoscroll;				/* its own movement, dots a frame */
+} BandDef;
+
 typedef struct TileMapDef {
 	uint16_t resource;
 	uint16_t parallax_x, parallax_y;	/* 256 moves with the camera, 0 stays */
 	bool front;
+	fx autoscroll_x, autoscroll_y;		/* a band's own movement, dots a frame */
+	bool own_x, own_y;			/* a Parallax2D's band: its speed takes the place of the Parallax2D's */
+	uint8_t band_count;			/* all the horizontal bands in this one map, by the VDP2's line scroll */
+	const BandDef *bands;
 } TileMapDef;
+
+typedef struct ParallaxDef {
+	uint16_t scroll_x, scroll_y;		/* 256 moves with the camera, 0 stays */
+	fx autoscroll_x, autoscroll_y;		/* dots a frame */
+} ParallaxDef;
 
 typedef struct CameraDef {
 	int16_t left, top, right, bottom;	/* limits, in world dots */
 	uint8_t smoothing;			/* 0 none; n moves 1/2^n of the way each frame */
+	bool limit_to_map;			/* the scene's TileMaps in place of the limits */
 } CameraDef;
 
 typedef struct LabelDef { const char *text; Color color; } LabelDef;
@@ -165,6 +183,7 @@ typedef struct TileMapResource {
 	const uint8_t *solid;		/* a byte a tile, row by row */
 	uint16_t width, height;		/* tiles */
 	uint8_t tile_size;		/* 8 or 16 */
+	uint16_t used_width, used_height;	/* without the empty columns and rows at its right and bottom */
 } TileMapResource;
 
 typedef struct Project {
@@ -194,6 +213,7 @@ struct Node {
 			uint16_t frame;
 			bool flip_h;
 			int8_t animation;	/* playing, or -1 */
+			uint16_t step;		/* how far into it */
 			uint16_t ticks;
 			bool finished;
 		} sprite;
@@ -206,6 +226,9 @@ struct Node {
 		} body;
 		struct { Node *overlaps[SATURNADO_MAX_OVERLAPS]; uint8_t count; bool monitoring; } area;
 		struct { uint16_t left; bool running; } timer;
+		/* Parallax2D, and each of its bands: its own movement a frame, and how far it has gone (16.16 too).
+		 * A map with all its bands counts frames in x: each band has gone its own way. */
+		struct { fx speed_x, speed_y; int64_t x, y; } autoscroll;
 	};
 };
 

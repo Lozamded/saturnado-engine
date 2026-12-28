@@ -146,6 +146,26 @@ class ScriptInfo:
 FILE_PROPS = {name for props in nodes.TYPES.values() for name, p in props.items() if p["kind"] in ("image", "wav")}
 
 
+ASSET_KINDS = (".png", ".wav")
+
+
+def file_name(name):
+    """A name typed, as one for a file: letters, numbers, _ and -."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", plain_text(name.strip()))
+    if not name.strip("_-"):
+        raise ProjectError("The name needs a letter or a number, of the English alphabet")
+    return name
+
+
+def scene_files(scene):
+    """(file, name of the node that uses it) for each picture and sound in a scene."""
+    stack = [scene["root"]]
+    while stack:
+        node = stack.pop()
+        yield from ((value, node["name"]) for key, value in node.get("props", {}).items() if key in FILE_PROPS and value)
+        stack += reversed(node.get("children", []))
+
+
 def scene_renamed(scene, old, new):
     """Changes a file's path wherever the scene's nodes have it. True if any did."""
     found, stack = False, [scene["root"]]
@@ -182,17 +202,54 @@ class Project:
 
     def asset_paths(self):
         return [p.relative_to(self.folder).as_posix() for p in sorted((self.folder / "assets").rglob("*"))
-                if p.suffix.lower() in (".png", ".wav")]
+                if p.suffix.lower() in ASSET_KINDS]
+
+    def asset_folders(self):
+        """assets, and the folders in it, each after the one that holds it."""
+        return ["assets", *(p.relative_to(self.folder).as_posix() for p in sorted((self.folder / "assets").rglob("*"))
+                            if p.is_dir())]
+
+    def asset_move(self, old, new):
+        """A picture, a sound or a folder of them goes to another place in assets, and the scenes follow.
+        Returns [(old, new)] of each file, and the scenes changed."""
+        source, target = self.folder / old, self.folder / new
+        if not source.exists():
+            raise ProjectError(f"{old}: not found")
+        if target.exists() and not target.samefile(source):
+            raise ProjectError(f"{new} exists already")
+        if f"{new}/".startswith(f"{old}/") and new != old:
+            raise ProjectError(f"{old} can't go inside itself")
+        moves = [(path, new + path[len(old):]) for path in self.asset_paths() if path == old or path.startswith(f"{old}/")]
+        writes = self._scenes_followed(moves)
+        source.rename(target)
+        self._scenes_write(writes)
+        return moves, list(writes)
+
+    def assets_moved(self, moves):
+        """The scenes follow files that were moved outside the editor. Returns the scenes changed."""
+        writes = self._scenes_followed(moves)
+        self._scenes_write(writes)
+        return list(writes)
+
+    def _scenes_followed(self, moves):
+        writes = {}     # all is read before anything changes: a scene that can't be read stops it here
+        for path in self.scene_paths():
+            scene = self.load_scene(path)
+            if any([scene_renamed(scene, a, b) for a, b in moves]):
+                writes[path] = scene_text(scene)
+        return writes
+
+    def _scenes_write(self, writes):
+        for path, text in writes.items():
+            (self.folder / path).write_bytes(text.encode("utf-8"))
 
     def rename_file(self, old, name):
         """A scene, script, picture or sound gets another name in its folder, and what uses it follows.
         Returns its new path and the other files changed."""
         source = self.folder / old
-        name = re.sub(r"[^A-Za-z0-9_-]+", "_", plain_text(name.strip()))
+        name = file_name(name)
         if source.suffix in (".scene", ".c"):
             name = name.lower().replace("-", "_")
-        if not name.strip("_-"):
-            raise ProjectError("The name needs a letter or a number, of the English alphabet")
         target = source.with_name(name + source.suffix)
         new = target.relative_to(self.folder).as_posix()
         if new == old:
