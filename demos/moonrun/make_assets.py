@@ -134,7 +134,8 @@ scenes = {
    {"name": "Blink", "type": "Timer", "props": {"frames": 30, "autostart": True}}]},
   "connections": [{"from": "Blink", "signal": "timeout", "to": ".", "method": "title_on_blink"}]},
  "level": {"root": {"name": "Level", "type": "Node2D", "script": "scripts/level.c", "children": [
-   {"name": "Sky", "type": "TileMap", "props": {"tileset": "assets/tiles.png", "cells": sky, "parallax_x": 25}},
+   {"name": "Sky", "type": "TileMap", "props": {"tileset": "assets/tiles.png", "cells": sky, "parallax_x": 25,
+                                                    "repeat_x": True, "repeat_y": True}},
    {"name": "Ground", "type": "TileMap", "props": {"tileset": "assets/tiles.png", "cells": ground, "solid_tiles": [0, 1, 2, 3]}},
    {"name": "Walls", "type": "Node2D", "children": [
      {"name": "Left", "type": "StaticBody2D", "props": {"shape_x": -16, "shape_y": -256, "shape_h": 512}},

@@ -107,6 +107,10 @@ class Compiler:
         width = len(cells[0])
         if any(len(row) != width for row in cells):
             raise ProjectError(f"{where}: its rows differ in length")
+        used_width, used_height = nodes.used_cells(cells)
+        columns, rows = nodes.map_size(cells, size, nodes.value(node, "repeat_x"), nodes.value(node, "repeat_y"))
+        cells = [[*row, *[-1] * (columns - width)] for row in cells] + [[-1] * columns] * (rows - len(cells))
+        width = columns
         solid = set(nodes.value(node, "solid_tiles"))
         band = node.get("band")             # only this strip of it: [way, start, end]
         key = json.dumps([tileset, size, cells, sorted(solid), band])
@@ -151,8 +155,7 @@ class Compiler:
         write_if_changed(self.out / f"{name}.png", png.getvalue())
         self.map_info.append(dict(
             name=name, size=size, width=width, height=len(cells),
-            used_width=max((x + 1 for row in cells for x, t in enumerate(row) if t >= 0), default=0),
-            used_height=max((y + 1 for y, row in enumerate(cells) if max(row) >= 0), default=0), bits=4 if few else 8, tiles=len(used),
+            used_width=used_width, used_height=used_height, bits=4 if few else 8, tiles=len(used),
             solid=[int(t in solid) for row in cells for t in row] if solid else None))
         return index
 
@@ -171,6 +174,7 @@ class Compiler:
         flat, index, scripts, lines, tables = [], {}, {}, [], []
         textures, map_nodes = set(), []
         self.apart = []
+        self.given = []
 
         def walk(node, parent, where, far=False, canvas=False):
             shown = f"{path}: {where}"
@@ -183,7 +187,7 @@ class Compiler:
             known = nodes.properties(node["type"])
             for prop in node.get("props", {}):
                 if prop not in known:
-                    raise ProjectError(f"{shown}: a {node['type']} has no {prop!r}")
+                    self.warnings.append(f"{shown}: a {node['type']} has no {prop!r}: it is left out")
             for prop, schema in known.items():
                 value = nodes.value(node, prop)
                 number_kinds = (int, float) if schema["kind"] == "fixed" else int
@@ -209,6 +213,10 @@ class Compiler:
                 walk(child, number, child["name"] if where == "." else f"{where}/{child['name']}", far, canvas)
 
         walk(root, -1, ".")
+        for at, mark, where, export, target in self.given:
+            if target not in index:
+                raise ProjectError(f"{where}: {export} is {target!r}, which isn't a node of the scene: choose it again")
+            tables[at] = tables[at].replace(mark, str(index[target]))
         if len(flat) > NODES_MAX:
             raise ProjectError(f"{path}: {len(flat)} nodes, and the engine holds {NODES_MAX}")
         if len(map_nodes) > MAPS_MAX:
@@ -334,7 +342,7 @@ class Compiler:
                     f"{{ {start}, {speed * 256 // 100}, {fixed(gone)} }}" for start, speed, gone in strips) + " };")
             data = ("TileMapDef", f"{index}, {get('parallax_x') * 256 // 100}, {get('parallax_y') * 256 // 100}, "
                     f"{flag('front')}, " + ", ".join(str(fixed(v)) for v in node.get("autoscroll", (0, 0)))
-                    + ", " + ", ".join("true" if own else "false" for own in node.get("own", (False, False)))
+                    + f", {flag('repeat_x')}, {flag('repeat_y')}, " + ", ".join("true" if own else "false" for own in node.get("own", (False, False)))
                     + f", {len(strips)}, {ident + '_bands' if strips else 'NULL'}")
         elif kind == "Parallax2D":
             data = ("ParallaxDef", f"{get('scroll_x') * 256 // 100}, {get('scroll_y') * 256 // 100}, "
@@ -369,6 +377,16 @@ class Compiler:
                 if name not in names:
                     raise ProjectError(f"{where}: {node['script']} doesn't export {name!r}")
                 i = names.index(name)
+                if (info.exports[i]["kind"] == "node") != isinstance(value, str):
+                    raise ProjectError(f"{where}: {name} is {value!r}, and {node['script']} has another type for it now: "
+                                       "choose it again")
+                if value == "":
+                    continue                    # no node
+                if isinstance(value, str):      # its number, once they all have one
+                    mark = f"@{len(self.given)}@"
+                    self.given.append((len(tables), mark, where, name, value))
+                    exports.append(f"{{ {i}, {mark} }}")
+                    continue
                 exports.append(f"{{ {i}, {fixed(value) if info.exports[i]['kind'] == 'fixed' else int(value)} }}")
         if exports:
             tables.append(f"static const ExportValue {ident}_exports[] = {{ {', '.join(exports)} }};")
@@ -482,9 +500,10 @@ class Compiler:
         if info.exports:
             lines.append(f"static const Export {name}_exports[] = {{")
             for e in info.exports:
-                value = f"FX({e['text']})" if e["kind"] == "fixed" else f"({e['text']})"
-                lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {value} }},")
-            lines += ["\t{ NULL, 0, 0 }", "};"]
+                value = {"fixed": f"FX({e['text']})", "node": "0"}.get(e["kind"], f"({e['text']})")
+                kind = {"bool": "EXPORT_BOOL", "node": "EXPORT_NODE"}.get(e["kind"], "EXPORT_NUMBER")
+                lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {kind}, {value} }},")
+            lines += ["\t{ NULL, 0, 0, 0 }", "};"]
         ready, process, leave = (c if c in info.callbacks else "NULL" for c in CALLBACKS)
         lines += [f"const Script script_{name} = {{", f"\t.name = \"{name}\", .state_size = sizeof(struct {name}),",
                   f"\t.ready = {ready}, .process = {process}, .exit = {leave},",

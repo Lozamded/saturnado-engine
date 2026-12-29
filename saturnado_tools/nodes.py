@@ -27,6 +27,7 @@ SHAPE = {
     "layer": P("int", 1, "Bits: what it is", min=0, max=255),
     "mask": P("int", 1, "Bits: the layers it looks for", min=0, max=255),
 }
+SCREEN = (320, 224)     # NTSC, as libgame2d has it
 AUTOSCROLL = dict(min=-16, max=16, step=0.05)
 
 
@@ -44,16 +45,19 @@ TYPES = {
         "tile_size": P("enum", 16, "A tile's side", values=[8, 16]),
         "solid_tiles": P("tiles", [], "The tiles that stop a CharacterBody2D"),
         "cells": P("cells", [], "Rows of tile numbers, -1 for none"),
+        "repeat_x": P("bool", False, "The map again and again, to the left and right: for backgrounds"),
+        "repeat_y": P("bool", False, "The map again and again, up and down"),
         "parallax_x": P("int", 100, "% of the camera's movement", min=0, max=200),
         "parallax_y": P("int", 100, "% of the camera's movement", min=0, max=200),
         "front": P("bool", False, "Over the sprites (up to two maps)"),
     },
     "Camera2D": {
-        "limit_left": P("int", 0, "", min=-32768, max=32767),
-        "limit_top": P("int", 0, "", min=-32768, max=32767),
-        "limit_right": P("int", 320, "", min=-32768, max=32767),
-        "limit_bottom": P("int", 224, "", min=-32768, max=32767),
-        "limit_to_map": P("bool", False, "Stops at the TileMap's last tiles, in place of the four limits"),
+        "limit_left": P("int", 0, "The view goes no further left", min=-32768, max=32767),
+        "limit_top": P("int", 0, "The view goes no higher", min=-32768, max=32767),
+        "limit_right": P("int", 320, "The view goes no further right", min=-32768, max=32767),
+        "limit_bottom": P("int", 224, "The view goes no lower", min=-32768, max=32767),
+        "limit_to_map": P("bool", False, "Stops at the last tiles of the scene's TileMaps, not those of a background (a parallax other "
+                          "than 100, or a Parallax2D). The pink box shows it. It stops the view alone, not the player"),
         "smoothing": P("int", 0, "0 none; n moves 1/2^n of the way each frame", min=0, max=6),
     },
     "CanvasLayer": {},
@@ -108,6 +112,19 @@ BAND_WAYS = ["horizontal", "vertical"]
 BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "X", "Y", "Z", "L", "R", "START"]
 
 
+def used_cells(cells):
+    """The columns and rows up to a map's last tiles."""
+    return (max((x + 1 for row in cells for x, tile in enumerate(row) if tile >= 0), default=0),
+            max((y + 1 for y, row in enumerate(cells) if any(tile >= 0 for tile in row)), default=0))
+
+
+def map_size(cells, size, repeat_x, repeat_y):
+    """The columns and rows that a map takes in the game: one that doesn't repeat has a screen of nothing at its end."""
+    columns, rows = used_cells(cells)
+    return (len(cells[0]) if repeat_x else max(len(cells[0]), columns + SCREEN[0] // size),
+            len(cells) if repeat_y else max(len(cells), rows + SCREEN[1] // size))
+
+
 def animation_frames(animation):
     """The frames of an animation, in the order they play."""
     if "frames" in animation:
@@ -133,8 +150,8 @@ def bands_value(way, rows):
 
 
 def band_speed(way):
-    """The property that the bands' speeds take the place of."""
-    return "scroll_x" if way == "horizontal" else "scroll_y"
+    """The properties that the bands' own speeds and autoscrolls take the place of."""
+    return ("scroll_x", "autoscroll_x") if way == "horizontal" else ("scroll_y", "autoscroll_y")
 
 
 def band_room(node, i, extent):
@@ -184,7 +201,8 @@ def picture_maps(node, width, height, line_scroll=True):
     if one and below:
         cells = cells[:PAGE // size]
     whole = {"name": "(texture)", "type": "TileMap", "whole": True,
-             "props": {"tileset": value(node, "texture"), "tile_size": size, "cells": cells}}
+             "props": {"tileset": value(node, "texture"), "tile_size": size, "cells": cells,
+                       "repeat_x": value(node, "repeat_x"), "repeat_y": value(node, "repeat_y")}}
     if not strips:
         return [whole]
     if one:

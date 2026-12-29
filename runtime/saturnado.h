@@ -64,7 +64,8 @@ typedef void (*SignalFn)(Node *self, Node *other);
  *
  *	SCRIPT(Player)
  *	{
- *		EXPORT(fx, speed, 2);		// in the inspector; int or fx
+ *		EXPORT(fx, speed, 2);		// in the inspector; int, fx or bool
+ *		EXPORT(Node *, target, NULL);	// a node of the scene, chosen there; NULL again once it is freed
  *		int lives;			// starts at 0
  *	};
  *
@@ -83,10 +84,13 @@ typedef void (*SignalFn)(Node *self, Node *other);
 #define emit(signal)		signal_emit(self, signal, self)
 
 /* What the build writes for each script. */
+typedef enum ExportKind { EXPORT_NUMBER, EXPORT_BOOL, EXPORT_NODE } ExportKind;
+
 typedef struct Export {
 	const char *name;
 	uint16_t offset;
-	int32_t value;			/* the default */
+	uint8_t kind;
+	int32_t value;			/* the default; a node's is NULL */
 } Export;
 
 typedef struct Script {
@@ -133,7 +137,8 @@ typedef struct TileMapDef {
 	uint16_t parallax_x, parallax_y;	/* 256 moves with the camera, 0 stays */
 	bool front;
 	fx autoscroll_x, autoscroll_y;		/* a band's own movement, dots a frame */
-	bool own_x, own_y;			/* a Parallax2D's band: its speed takes the place of the Parallax2D's */
+	bool repeat_x, repeat_y;		/* if not, the resource has a screen of nothing after its last tiles */
+	bool own_x, own_y;			/* a Parallax2D's band: its speed and autoscroll take the place of the Parallax2D's */
 	uint8_t band_count;			/* all the horizontal bands in this one map, by the VDP2's line scroll */
 	const BandDef *bands;
 } TileMapDef;
@@ -155,7 +160,7 @@ typedef struct ShapeDef { int16_t x, y, width, height; uint8_t layer, mask; } Sh
 typedef struct TimerDef { uint16_t frames; bool one_shot, autostart; } TimerDef;
 typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; } AudioDef;
 
-typedef struct ExportValue { uint8_t index; int32_t value; } ExportValue;
+typedef struct ExportValue { uint8_t index; int32_t value; } ExportValue;	/* a node's value is its number in the scene */
 
 typedef struct NodeDef {
 	const char *name;

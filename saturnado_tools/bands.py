@@ -110,10 +110,10 @@ class Bands(QWidget):
         if extent < 2:
             self.window_.edit(lambda: None)         # the list goes back to none
             raise ProjectError("Choose its texture first: the bands are strips of it")
-        speed = nodes.value(node, nodes.band_speed(way))
+        whole = [nodes.value(node, name) for name in nodes.band_speed(way)]     # they start as it moved whole
         # The other way has another length: the bands share it out again.
         count = min(len(self.list) or 2, extent, BANDS_MAX[way])
-        moves = [b[1:] for b in self.list] or [[speed, 0]] * 2
+        moves = [b[1:] for b in self.list] or [whole] * 2
         self.change(way, [[extent * i // count, *moves[i]] for i in range(count)])
 
     def add(self):

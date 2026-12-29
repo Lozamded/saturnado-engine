@@ -193,10 +193,18 @@ Choose a TileMap in the scene tree, then a tile in the inspector and a tool:
 | Paint | T | left paints, right erases |
 | Rectangle | R | drag to fill a rectangle; with the right button, to empty it |
 | Fill | G | changes the tile clicked and all like it that touch it |
-| Pick | I | takes the tile clicked, to paint with it; Ctrl+click does the same with any other tool |
+| Pick | I | takes the tile clicked, or the block of the map you drag over, to paint with; holding Ctrl does the same with any other tool |
 
 Escape leaves the tool. A map grows by itself to the right and down as you draw; the inspector's **Resize...** button
 changes any side. A right click on a tile in the inspector makes it solid, or not.
+
+To paint with **several tiles at once**, drag over them in the tileset, or click one corner and Shift+click the other. Ctrl+click
+adds or takes off a single tile; the gaps between them leave the map as it is. Paint puts the whole block down, and Rectangle and
+Fill repeat it. A right click on one of them makes them all solid, or not.
+
+**Expand...**, under the tileset in the inspector, opens the tileset and the map side by side in a big window, with the same tools and
+keys. The wheel zooms the map, Ctrl+wheel the tileset, and dragging with the middle button moves the map. What you draw is in the scene
+at once; Escape or **Close** goes back.
 
 To place coins, enemies and the like, drag their scene from the **Scenes** list onto the view; hold Ctrl to snap to 8
 dots. It goes beside the others of its kind, or in the plain node chosen.
@@ -208,7 +216,8 @@ dots. It goes beside the others of its kind, or in the plain node chosen.
 3. Set **parallax_x** to 25: it moves at a quarter of the camera's speed, and looks far away. **parallax_y** 0 keeps it still up and
    down.
 
-A map repeats on every side, so a picture whose left and right ends match covers a level of any length. The editor shows it once.
+A map ends at its last tiles. For a background, turn on **repeat_x** (and **repeat_y**, up and down): a picture whose left and right ends
+match then covers a level of any length. **Fill with the whole picture** turns both on. The editor shows it once.
 
 ### Things far away
 
@@ -240,13 +249,39 @@ the inspector and the build say why. **Make it fit** makes a copy of the picture
 it joins, above all if it has houses or trees. Each vertical band always takes one. With those turn on **repeat_y**, or they leave a gap as they
 go up and down.
 
-**scroll_x** (or **scroll_y**, if the bands are vertical) is then only for the nodes under it, and its autoscroll moves all the bands.
+**scroll_x** and **autoscroll_x** (or **scroll_y** and **autoscroll_y**, if the bands are vertical) are then only for the nodes under it:
+each band moves by its own numbers alone.
 
 ## Follow the player with a camera
 
 Open the player's scene and add a Camera2D under its first node: the view follows it. Turn on **limit_to_map** and it stops at
-the TileMap's last tiles, however long you draw the level; without it, it stops at the four limits. **smoothing** 3 is a
+the last tiles of the scene's TileMaps, however long you draw the level (backgrounds don't count: a parallax other than 100, or a
+Parallax2D); without it, it stops at the four limits. With the camera chosen, a pink box shows where that is. It stops the view alone:
+to keep the player inside too, put a StaticBody2D at the end. **smoothing** 3 is a
 soft start and stop, and 0 none.
+
+**Or make it a node of the level**, with a script that is given the player: each level then has its own camera. Add a Camera2D to the
+level, last in the tree, and in its script:
+
+```c
+#include "project.h"
+
+SCRIPT(PlayerCamera)
+{
+	EXPORT(Node *, target, NULL);   /* chosen in the inspector, among the scene's nodes */
+	EXPORT(bool, follow_x, true);
+	EXPORT(bool, follow_y, true);   /* off: it stays at the height where you put it */
+};
+
+void _process(Node *self)
+{
+	if (me->target == NULL) return;
+	if (me->follow_x) self->x = global_x(me->target);
+	if (me->follow_y) self->y = global_y(me->target);
+}
+```
+
+Choose the player in **target**. The limits still count: a camera at y 112 shows the first 224 dots of the level.
 
 ## A project
 
@@ -269,7 +304,7 @@ SIGNAL(died);                   /* a signal of its own: SIGNAL_DIED */
 
 SCRIPT(Player)                  /* the data that each node with this script has: me */
 {
-	EXPORT(fx, speed, 2);   /* in the inspector; an int or an fx */
+	EXPORT(fx, speed, 2);   /* in the inspector; an int, an fx or a bool */
 	int lives;              /* starts at 0 */
 	Node *sprite;
 };
@@ -293,6 +328,7 @@ void _process(Node *self)       /* every frame */
 |---|---|
 | `_ready`, `_process`, `_exit_tree` | the same names, with `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
+| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` It is NULL if none is chosen, and once it is freed |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |

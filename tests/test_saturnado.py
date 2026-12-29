@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from PIL import Image
 
-from saturnado_tools import build, preview  # noqa: E402
+from saturnado_tools import build, nodes, preview  # noqa: E402
 from saturnado_tools.compiler import Compiler  # noqa: E402
 from saturnado_tools.project import Project, ProjectError, new_project, scene_text  # noqa: E402
 
@@ -118,7 +118,7 @@ class Demo(unittest.TestCase):
         self.assertEqual(boxes,
                          [(0, 0, 37, 240), (37, 0, 200, 240), (200, 0, 320, 240)])
 
-    def scene_run(self, children, frames, camera=(360, 312), script=None):
+    def scene_run(self, children, frames, camera=(360, 312), script=None, **limits):
         """A title scene of these, with the view at 200, 200 if the camera isn't moved; its trace, and its warnings."""
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
@@ -132,7 +132,7 @@ class Demo(unittest.TestCase):
                     node["props"].setdefault("tileset", tileset)
         (folder / "game/scenes/title.scene").write_text(json.dumps({"root": {"name": "Title", "type": "Node2D", "children": [
             *children, {"name": "Camera", "type": "Camera2D", "props": {
-                "x": camera[0], "y": camera[1], "limit_right": 5000, "limit_bottom": 5000, "limit_to_map": True}}]},
+                "x": camera[0], "y": camera[1], "limit_right": 5000, "limit_bottom": 5000, "limit_to_map": True, **limits}}]},
             "connections": []}))
         said = []
         return build.simulate(build.build(Project(folder / "game"), "host", said.append), frames, ""), "\n".join(map(str, said))
@@ -183,11 +183,11 @@ class Demo(unittest.TestCase):
         self.assertEqual(size, (32 + 512, 48))
         with self.assertRaisesRegex(ProjectError, "with repeat_y, its height has to be a multiple of 8"):
             run(far(repeat_y=True), 544, 236)
-        # Its bands: each its own share of the camera and not of scroll_x, and all with its autoscroll.
+        # Its bands: each its own share of the camera and its own autoscroll, and not scroll_x nor autoscroll_x.
         banded = {"scroll_x": 50, "scroll_y": 0, "autoscroll_x": 2, "bands": {
             "direction": "horizontal", "list": [[0, 25, -1], [112, 100]]}}
         run(far(**banded), 544, 236, 2)
-        self.assertEqual(last, ["drawTileMap 0 -48 0", "drawTileMap 1 -196 0"])
+        self.assertEqual(last, ["drawTileMap 0 -52 0", "drawTileMap 1 -200 0"])
         self.assertEqual(boxes, [(0, 0, 544, 112), (0, 112, 544, 236)])
         run(far(**{**banded, "bands": {"direction": "vertical", "list": [[0, 0], [100, 50]]}}), 544, 236, 2)
         self.assertEqual(last, ["drawTileMap 0 -96 0", "drawTileMap 1 -96 -100"])
@@ -232,10 +232,10 @@ class Demo(unittest.TestCase):
                     "\n".join(map(str, said)), preview.frame_image(project, lines, int(lines[ends[-1]].split()[1])))
 
         bands = {"direction": "horizontal", "list": [[0, 25, -1], [100, 50], [110, 100], [120, 0], [130, 200]]}
-        # Five bands and one map. The Parallax2D's autoscroll goes for all, and scroll_x for none.
+        # Five bands and one map. The Parallax2D's scroll_x and autoscroll_x go for none.
         maps, offsets, said, image = run((256, 240), 3, x=5, scroll_x=70, autoscroll_x=2, bands=bands)
         self.assertEqual(maps, ["drawTileMap 0 0 0"])
-        at = 5 + 6
+        at = 5
         self.assertEqual(offsets, [at - 50 - 3] * 100 + [at - 100] * 10 + [at - 200] * 10 + [at] * 10 + [(at - 400) + 256] * 94)
         self.assertNotIn("each of its bands", said)
         for line in (0, 105, 115, 125, 200):
@@ -271,6 +271,25 @@ class Demo(unittest.TestCase):
         for i, x in enumerate(places):
             self.assertEqual((x - 16 * (i + 1)) % 1536, 0)  # 1536: whole maps of 384, and whole pages of 512
 
+    def test_a_map_ends_unless_it_repeats(self):
+        def places(x, y, **props):
+            lines, _ = self.scene_run([
+                {"name": "Level", "type": "TileMap", "props": {"cells": [[1] * 30 + [-1] * 2] * 15, **props}}], 3,
+                (x + 160, y + 112), limit_to_map=False, limit_left=-9000, limit_top=-9000, limit_right=9000, limit_bottom=9000)
+            return [line.split()[2:] for line in lines if line.startswith("drawTileMap ")][-1]
+
+        width = {}
+        for repeat in (False, True):
+            self.assertEqual(places(300, 100, repeat_x=repeat, repeat_y=repeat), ["-300", "-100"])
+            width[repeat] = places(4000, 3000, repeat_x=repeat, repeat_y=repeat)
+        self.assertEqual(width[True], ["-4000", "-3000"])
+        # Past its 480 x 240 dots it stays where its screen of nothing is all that is seen; and before them too.
+        self.assertEqual(width[False], ["-480", "-240"])
+        self.assertEqual(places(-4000, -3000), ["320", "224"])
+        cells = [[1] * 30 + [-1] * 2] * 15
+        self.assertEqual(nodes.map_size(cells, 16, False, False), (50, 29))
+        self.assertEqual(nodes.map_size(cells, 16, True, True), (32, 15))
+
     def test_wrong_bands_are_named(self):
         for rows, props, message in (([[0, 10], [240, 50]], {}, "past the texture"), ([[8, 10]], {}, "first is at 0"),
                                      ([[0, 10], [9, 10], [9, 10]], {}, "each after"),
@@ -279,8 +298,8 @@ class Demo(unittest.TestCase):
                                      ([[i * 9, 10] for i in range(5)], {}, "needs 5 tile maps.*\n.*width has to be 512, 256, 128 or 64 dots, and it is 320")):
             with self.assertRaisesRegex(ProjectError, message):
                 self.bands_run({"direction": "horizontal", "list": rows}, **props)
-        with self.assertRaisesRegex(ProjectError, "a TileMap has no 'bands'"):
-            self.scene_run([{"name": "Sky", "type": "TileMap", "props": {"cells": [[1]], "bands": {}}}], 1)
+        _, said = self.scene_run([{"name": "Sky", "type": "TileMap", "props": {"cells": [[1]], "bands": {}}}], 1)
+        self.assertIn("a TileMap has no 'bands': it is left out", said)
 
     def test_a_smooth_camera_does_not_make_its_target_tremble(self):
         folder = Path(tempfile.mkdtemp())
@@ -462,6 +481,60 @@ void _exit_tree(Node *self) { other_help(self, 1); }
         for frame, text in ((1, "CALLS 1"), (2, "CALLS 1"), (3, "CALLS 2"), (5, "CALLS 3"), (9, "CALLS 3")):
             self.assertIn(text, shown[frame])
 
+    CAMERA = """
+SCRIPT(Main) { EXPORT(Node *, target, NULL); EXPORT(bool, follow_x, true); EXPORT(bool, follow_y, false); };
+void _process(Node *self)
+{
+	if (me->target == NULL) return;
+	if (me->follow_x) self->x = global_x(me->target);
+	if (me->follow_y) self->y = global_y(me->target);
+}
+"""
+
+    def followed(self, exports, target="Hero", frames=30):
+        """The place on the screen of a box at 0, 0, seen by a camera with these exports; the hero moves 10 a frame."""
+        (self.folder / "scenes/hero.scene").write_text(json.dumps({"root": {
+            "name": "Hero", "type": "Node2D", "script": "scripts/other.c", "children": [{"name": "Eye", "type": "Node2D"}]}}))
+        (self.folder / "scenes/main.scene").write_text(json.dumps({"root": {"name": "Main", "type": "Node2D", "children": [
+            {"name": "Box", "type": "ColorRect"},
+            {"name": "Hero", "instance": "scenes/hero.scene", "props": {"x": 200, "y": 300}},
+            {"name": "Camera", "type": "Camera2D", "script": "scripts/main.c",
+             "props": {"y": 112, "limit_right": 9000, "limit_bottom": 9000},
+             "exports": {**({"target": target} if target else {}), **exports}}]}}))
+        shown = self.play(self.CAMERA, "SCRIPT(Other) { int frames; };\nvoid _process(Node *self) { self->x += FX(10); "
+                          "self->y += FX(10); if (++me->frames == 40) queue_free(self); }\n", frames=frames)
+        return [line.split()[1:3] for part in shown for line in part.splitlines() if line.startswith("drawRectangle ")]
+
+    def test_a_script_is_given_a_node_of_the_scene(self):
+        self.assertEqual(self.followed({})[9], ["-140", "0"])                                   # 200 + 100 - 160
+        self.assertEqual(self.followed({"follow_x": False, "follow_y": True})[9], ["0", "-288"])
+        self.assertEqual(self.followed({}, "Hero/Eye")[9], ["-140", "0"])                       # inside an instance
+        self.assertEqual(self.followed({}, None)[9], ["0", "0"])
+        places = self.followed({}, frames=60)                   # freed after 40 frames: NULL, and it stays there
+        self.assertEqual(places[45], places[59])
+        self.assertLess(int(places[59][0]), -400)
+        with self.assertRaisesRegex(ProjectError, "target is 'Nobody', which isn't a node"):
+            self.followed({}, "Nobody")
+        with self.assertRaisesRegex(ProjectError, "another type for it now"):
+            self.followed({"follow_x": "Hero"})
+
+    def test_a_property_that_is_no_more_is_left_out(self):
+        self.followed({})
+        path = self.folder / "scenes/main.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["children"][2]["props"]["follow_y"] = False
+        path.write_text(json.dumps(scene))
+        log = []
+        build.build(Project(self.folder), "host", log.append)
+        self.assertTrue(any("a Camera2D has no 'follow_y'" in line for line in log), log)
+
+    def test_a_node_given_inside_an_instance_goes_with_it(self):
+        self.followed({})
+        (self.folder / "scenes/outer.scene").write_text(json.dumps({"root": {"name": "Outer", "type": "Node2D", "children": [
+            {"name": "Level", "instance": "scenes/main.scene"}]}}))
+        root, _ = Project(self.folder).expand("scenes/outer.scene")
+        self.assertEqual(root["children"][0]["children"][2]["exports"], {"target": "Level/Hero"})
+
     def test_a_missing_node_is_named(self):
         with self.assertRaisesRegex(ProjectError, "No node of this name:: Nope"):
             self.play('SCRIPT(Main) { };\nvoid _ready(Node *self) { $("Nope")->visible = false; }')
@@ -470,7 +543,9 @@ void _exit_tree(Node *self) { other_help(self, 1); }
         for text, message in (
                 ("SCRIPT(Main) { };\nvoid _proces(Node *self) { }", "_proces: the engine calls"),
                 ("SCRIPT(Main) { };\nvoid _process(void) { }", r"_process is void _process\(Node \*self\)"),
-                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int or an fx"),
+                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int, an fx, a bool or a Node"),
+                ("SCRIPT(Main) { EXPORT(Node *, target, self); };", "chosen in the inspector"),
+                ("SCRIPT(Main) { EXPORT(bool, on, 1); };", "true or false"),
                 ("typedef struct M { int a; } M;\nSCRIPT(M, .ready = x);", "the old way"),
                 ("int x;", "needs one SCRIPT")):
             with self.assertRaisesRegex(ProjectError, message):

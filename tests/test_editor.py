@@ -106,6 +106,48 @@ class Editor(unittest.TestCase):
             walk(document.scene["root"], ())
             self.assertFalse(document.dirty, f"looking at {path} changed it")
 
+    def test_a_script_is_given_a_node_in_the_inspector(self):
+        window, document = self.window, self.window.document
+        (self.folder / "scripts/follow.c").write_text(
+            '#include "project.h"\nSCRIPT(Follow) { EXPORT(Node *, target, NULL); EXPORT(bool, follow_x, true); };\n')
+        document.selected = ()
+        document.add_type("Camera2D")
+        document.set_script("scripts/follow.c")
+        window.refresh()
+        camera = document.node()
+        target = window.fields["export.target"]
+        self.assertEqual(target.currentText(), "(none)")
+        self.assertTrue(window.fields["export.follow_x"].isChecked())
+        target.setCurrentIndex(target.findData("Player"))
+        window.fields["export.follow_x"].setChecked(False)
+        self.assertEqual(camera["exports"], {"target": "Player", "follow_x": False})
+        window.inspector_fill()
+        self.assertEqual(window.fields["export.target"].currentText(), "Player")
+        window.select(self.find("Player"))
+        window.edit(lambda: document.rename("Hero"))            # it follows the name
+        self.assertEqual(camera["exports"]["target"], "Hero")
+        window.edit(document.delete)
+        self.assertEqual(camera["exports"], {"follow_x": False})
+        window.select(self.find(camera["name"]))
+        target = window.fields["export.target"]
+        target.setCurrentIndex(1)
+        self.assertEqual(document.node()["exports"]["target"], ".")
+        target.setCurrentIndex(0)
+        self.assertNotIn("target", document.node()["exports"])
+
+    def test_a_camera_greys_the_limits_it_does_not_use(self):
+        self.window.document.selected = ()
+        self.window.document.add_type("Camera2D")
+        self.window.refresh()
+        fields = self.window.fields
+        on = lambda: [fields[f"limit_{side}"].isEnabled() for side in ("left", "top", "right", "bottom")]
+        self.assertEqual(on(), [True] * 4)
+        fields["limit_to_map"].setChecked(True)
+        self.assertEqual(on(), [False] * 4)
+        self.assertEqual([fields[f"limit_{side}"].value() for side in ("left", "top", "right", "bottom")],
+                         self.window.viewport.camera_limits(self.window.document.node()))
+        self.assertNotIn("limit_right", self.window.document.node()["props"])       # shown, not written
+
     def test_every_type_can_be_added(self):
         document = self.window.document
         for name in nodes.TYPES:
@@ -208,6 +250,121 @@ class Editor(unittest.TestCase):
         self.assertEqual((self.window.tile, self.window.tool()), (0, "fill"))
         self.assertFalse(self.window.document.dirty)
 
+    def test_a_block_of_the_tileset_is_chosen_and_stamped(self):
+        cells = self.ground("paint")
+        palette = self.window.fields["cells"]
+        side = palette.size * palette.scale
+        at = lambda column, row=0: QPointF((column + 0.5) * side, (row + 0.5) * side)
+        mouse(palette, QEvent.MouseButtonPress, at(3))
+        mouse(palette, QEvent.MouseMove, at(1, 5))                          # past the bottom: its last row
+        mouse(palette, QEvent.MouseButtonRelease, at(1, 5))
+        self.assertEqual(self.window.brush, [[1, 2, 3]])
+        self.drag((8, 8), (8 + 16 * 4, 8))                                  # side by side, not over itself
+        self.assertEqual(cells()[0][:7], [1, 2, 3, 1, 2, 3, -1])
+        self.drag((8, 8), (8, 8), Qt.RightButton)
+        self.assertEqual(cells()[0][:7], [-1, -1, -1, 1, 2, 3, -1])
+        self.window.document.undo()
+        self.window.document.undo()
+        self.assertFalse(self.window.document.dirty)
+
+    def test_tiles_are_added_to_the_brush_one_by_one(self):
+        cells = self.ground("paint", 0)
+        palette = self.window.fields["cells"]
+        side = palette.size * palette.scale
+        at = lambda column: QPointF((column + 0.5) * side, side / 2)
+        click(palette, at(0))
+        click(palette, at(2), keys=Qt.ControlModifier)
+        self.assertEqual(self.window.brush, [[0, -1, 2]])
+        self.window.document.paint({(1, 0): 5})
+        click(self.window.viewport, self.at(8, 8))                          # the gap leaves the map as it is
+        self.assertEqual(cells()[0][:4], [0, 5, 2, -1])
+        click(palette, at(2), keys=Qt.ControlModifier)
+        click(palette, at(0), keys=Qt.ControlModifier)                      # never none
+        self.assertEqual(self.window.brush, [[0]])
+        click(palette, at(3), keys=Qt.ShiftModifier)
+        self.assertEqual(self.window.brush, [[0, 1, 2, 3]])
+
+    def test_solid_is_set_for_all_those_chosen(self):
+        self.ground("paint")
+        self.window.brush = [[4, 5]]
+        self.window.document.set_prop("solid_tiles", [0])
+        self.window.inspector_fill()
+        palette = self.window.fields["cells"]
+        spot = QPointF(5.5 * palette.size * palette.scale, 4)
+        click(palette, spot, Qt.RightButton)
+        self.assertEqual((nodes.value(self.window.document.node(), "solid_tiles"), palette.solid), ([0, 4, 5],) * 2)
+        click(palette, spot, Qt.RightButton)
+        self.assertEqual((nodes.value(self.window.document.node(), "solid_tiles"), palette.solid), ([0],) * 2)
+
+    def test_rectangle_and_fill_repeat_the_brush(self):
+        cells = self.ground("rect")
+        self.window.brush = [[1, 2], [3, 4]]
+        self.drag((8 + 16 * 3, 8 + 16 * 3), (8 + 16, 8 + 16))
+        self.assertEqual([row[1:5] for row in cells()[1:5]], [[1, 2, 1, -1], [3, 4, 3, -1], [1, 2, 1, -1], [-1] * 4])
+        self.window.tools["fill"].setChecked(True)
+        click(self.window.viewport, self.at(8, 8 + 16 * 12))
+        self.assertEqual(cells()[12][:3], [1, 2, 1])
+
+    def test_a_block_is_copied_from_the_map(self):
+        cells = self.ground("pick")
+        self.window.document.paint({(2, 1): 5, (3, 2): 6})
+        self.drag((8, 8), (8 + 16 * 5, 8 + 16 * 4))                         # its empty sides are left out
+        self.assertEqual((self.window.brush, self.window.tool()), ([[5, -1], [-1, 6]], "paint"))
+        click(self.window.viewport, self.at(8 + 16 * 8, 8))
+        self.assertEqual([row[8:10] for row in cells()[:2]], [[5, -1], [-1, 6]])
+
+    def test_a_brush_of_another_tileset_is_dropped(self):
+        self.ground("paint")
+        self.window.brush = [[7, 500]]
+        self.window.inspector_fill()
+        self.assertEqual(self.window.brush, [[0]])
+
+    def test_the_big_tile_editor(self):
+        window, document = self.window, self.window.document
+        window.select(self.find("Ground"))
+        document.paint({(0, 0): 3})                                         # before it: not undone from there
+        window.refresh()
+        errors = []
+
+        def use():      # the real dialog, as in test_resize
+            dialog = self.app.activeModalWidget()
+            try:
+                view = dialog.view
+                at = lambda c, r: QPointF((c + 0.5) * 16, (r + 0.5) * 16) * view.zoom + view.pan
+                self.assertEqual(window.tool(), "paint")
+                window.tools["paint"].trigger()                             # there is always one on
+                self.assertEqual(window.tool(), "paint")
+                side = dialog.palette_.size * dialog.palette_.scale
+                mouse(dialog.palette_, QEvent.MouseButtonPress, QPointF(side * 1.5, side / 2))
+                mouse(dialog.palette_, QEvent.MouseMove, QPointF(side * 2.5, side / 2))
+                mouse(dialog.palette_, QEvent.MouseButtonRelease, QPointF(side * 2.5, side / 2))
+                click(view, at(64, 0))                                      # one past the right side: it grows
+                self.assertEqual(document.cells()[0][64:], [1, 2])
+                self.assertIn("66 x 14", dialog.size_button.text())
+                self.assertIn("66 x 14", window.fields["map_size"].text())
+                dialog.grab()
+                for _ in range(3):
+                    dialog.step(0)
+                self.assertEqual((len(document.cells()[0]), document.cells()[0][0]), (64, 3))
+                dialog.step(1)
+                self.assertEqual(document.cells()[0][64:], [1, 2])
+                dialog.view.others = False
+                dialog.grab()
+                view.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+                self.assertTrue(dialog.isVisible())
+            except BaseException as e:
+                errors.append(e)
+            QApplication.sendEvent(view, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        QTimer.singleShot(0, lambda: QTimer.singleShot(50, use))
+        window.fields["expand"].click()
+        for _ in range(50):
+            self.app.processEvents()
+        if errors:
+            raise errors[0]
+        self.assertIsNone(window.tile_editor)
+        self.assertIsNone(window.tool())
+        self.assertEqual(document.cells()[0][64:], [1, 2])
+
     def test_resize(self):
         cells = self.ground("paint")
         old = json.loads(json.dumps(cells()))
@@ -272,6 +429,8 @@ class Editor(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(bands(), {"direction": "horizontal", "list": [[0, 25], [80, 25]]})
         self.assertFalse(self.window.fields["scroll_x"].isEnabled())
+        self.assertFalse(self.window.fields["autoscroll_x"].isEnabled())
+        self.assertTrue(self.window.fields["autoscroll_y"].isEnabled())
         self.window.fields["bands"].rows[1][1].setValue(60)
         self.window.fields["bands"].rows[0][2].setValue(-0.25)
         self.assertEqual(bands()["list"], [[0, 25, -0.25], [80, 60]])

@@ -164,6 +164,8 @@ class Document:
         gone = self.name_path(self.selected)
         parent, last = self.selected[:-1], self.selected[-1]
         del self.node(parent)["children"][last]
+        for exports, name in self._given(gone):
+            del exports[name]
         self.scene["connections"] = [
             c for c in self.scene["connections"]
             if not any(c[end] == gone or c[end].startswith(gone + "/") for end in ("from", "to"))]
@@ -217,7 +219,28 @@ class Document:
             self._connections_follow(old, self.name_path(self.selected))
         return True
 
+    def node_paths(self):
+        """Every node of the scene, not those inside its instances."""
+        def walk(node, where):
+            yield self.name_path(where)
+            for i, child in enumerate(node.get("children", [])):
+                yield from walk(child, where + (i,))
+        return list(walk(self.scene["root"], ()))
+
+    def _given(self, path):
+        """[(exports, name)] of the scripts that were given this node, or one inside it."""
+        found, stack = [], [self.scene["root"]]
+        while stack:
+            node = stack.pop()
+            exports = node.get("exports", {})
+            found += [(exports, name) for name, value in exports.items()
+                      if isinstance(value, str) and (value == path or value.startswith(path + "/"))]
+            stack += node.get("children", [])
+        return found
+
     def _connections_follow(self, old, new):
+        for exports, name in self._given(old):
+            exports[name] = new + exports[name][len(old):]
         for c in self.scene["connections"]:
             for end in ("from", "to"):
                 if c[end] == old or c[end].startswith(old + "/"):
@@ -257,7 +280,13 @@ class Document:
 
     def set_export(self, name, value, key=None):
         self.checkpoint(key)
-        self.node().setdefault("exports", {})[name] = value
+        node = self.node()
+        exports = node.setdefault("exports", {})
+        exports[name] = value
+        if value == "" and not (self.base(node) or {}).get("exports", {}).get(name):
+            del exports[name]           # no node, as the script has it
+        if not exports:
+            del node["exports"]
 
     def set_script(self, path):
         self.checkpoint()
@@ -273,27 +302,27 @@ class Document:
     def cells(self):
         return nodes.value(self.resolved(self.node()), "cells")
 
-    def paint(self, spots, tile, key=None):
-        """Puts a tile (-1 none) at each (column, row), growing the map to the right and down. True if it changed."""
+    def paint(self, tiles, key=None):
+        """tiles: {(column, row): tile}, -1 for none. The map grows to the right and down. True if it changed."""
         old = self.cells()
         height, width = len(old), len(old[0]) if old else 0
-        spots = [(c, r) for c, r in spots if 0 <= c < MAP_SIDE_MAX and 0 <= r < MAP_SIDE_MAX
-                 and (tile >= 0 or (r < height and c < width))]
-        if not any(r >= height or c >= width or old[r][c] != tile for c, r in spots):
+        tiles = {(c, r): tile for (c, r), tile in tiles.items() if 0 <= c < MAP_SIDE_MAX and 0 <= r < MAP_SIDE_MAX
+                 and (tile >= 0 or (r < height and c < width))}
+        if not any(r >= height or c >= width or old[r][c] != tile for (c, r), tile in tiles.items()):
             return False
-        width, height = max(width, *(c + 1 for c, _ in spots)), max(height, *(r + 1 for _, r in spots))
+        width, height = max(width, *(c + 1 for c, _ in tiles)), max(height, *(r + 1 for _, r in tiles))
         cells = [list(row) + [-1] * (width - len(row)) for row in old]
         cells += [[-1] * width for _ in range(height - len(cells))]
-        for c, r in spots:
+        for (c, r), tile in tiles.items():
             cells[r][c] = tile
         self.set_prop("cells", cells, key)
         return True
 
-    def fill(self, column, row, tile):
-        """Changes the tile there and those like it that touch it by a side. It stays inside the map."""
+    def touching(self, column, row):
+        """The cell there and those like it that touch it by a side; none outside the map."""
         cells = self.cells()
         if not (0 <= row < len(cells) and 0 <= column < len(cells[0])):
-            return False
+            return set()
         old, seen, left = cells[row][column], {(column, row)}, [(column, row)]
         while left:
             c, r = left.pop()
@@ -302,7 +331,7 @@ class Document:
                         and cells[spot[1]][spot[0]] == old):
                     seen.add(spot)
                     left.append(spot)
-        return self.paint(seen, tile)
+        return seen
 
     def resized(self, columns, rows, right=False, bottom=False):
         """The cells at another size, and how many tiles that cuts off. right, bottom: what is there keeps to that side."""

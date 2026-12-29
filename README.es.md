@@ -196,10 +196,18 @@ Elige un TileMap en el árbol de la escena, después un tile en el inspector y u
 | Paint (pintar) | T | el botón izquierdo pinta, el derecho borra |
 | Rectangle (rectángulo) | R | arrastra para rellenar un rectángulo; con el botón derecho, para vaciarlo |
 | Fill (rellenar) | G | cambia el tile en el que haces clic y todos los iguales que se tocan |
-| Pick (recoger) | I | toma el tile en el que haces clic, para pintar con él; Ctrl+clic hace lo mismo con cualquier otra herramienta |
+| Pick (recoger) | I | toma el tile en el que haces clic, o el bloque del mapa sobre el que arrastras, para pintar con él; con Ctrl pulsado, cualquier otra herramienta hace lo mismo |
 
 Escape deja la herramienta. El mapa crece solo hacia la derecha y hacia abajo mientras dibujas; el botón **Resize...** del
 inspector cambia cualquier lado. Un clic derecho en un tile del inspector lo hace sólido, o deja de serlo.
+
+Para pintar con **varios tiles a la vez**, arrastra sobre ellos en el tileset, o haz clic en una esquina y Mayús+clic en la otra.
+Ctrl+clic añade o quita un solo tile; los huecos entre ellos dejan el mapa como está. Paint pone el bloque entero, y Rectangle y Fill
+lo repiten. Un clic derecho en uno de ellos los hace sólidos a todos, o dejan de serlo.
+
+**Expand...**, debajo del tileset en el inspector, abre el tileset y el mapa lado a lado en una ventana grande, con las mismas
+herramientas y teclas. La rueda acerca o aleja el mapa, Ctrl+rueda el tileset, y arrastrar con el botón central mueve el mapa. Lo que
+dibujas queda en la escena al momento; con Escape o **Close** vuelves.
 
 Para colocar monedas, enemigos y demás, arrastra su escena desde la lista **Scenes** hasta la vista; mantén Ctrl para
 ajustar a 8 píxeles. Se añade junto a las otras de su tipo, o dentro del nodo simple elegido.
@@ -211,8 +219,8 @@ ajustar a 8 píxeles. Se añade junto a las otras de su tipo, o dentro del nodo 
 3. Pon **parallax_x** en 25: se mueve a un cuarto de la velocidad de la cámara, y parece lejano. **parallax_y** 0 lo deja quieto
    en vertical.
 
-Un mapa se repite por todos los lados, así que una imagen cuyos extremos izquierdo y derecho encajan cubre un nivel de cualquier
-largo. El editor la muestra una sola vez.
+Un mapa termina en sus últimos tiles. Para un fondo, activa **repeat_x** (y **repeat_y**, arriba y abajo): una imagen cuyos extremos
+izquierdo y derecho encajan cubre así un nivel de cualquier largo. **Fill with the whole picture** activa los dos. El editor la muestra una sola vez.
 
 ### Cosas lejanas
 
@@ -246,14 +254,39 @@ Si no, cada banda ocupa un TileMap propio: el inspector y la compilación dicen 
 copia de la imagen con un ancho que sí encaja, y la usa: mira cómo queda la unión, sobre todo si hay casas o árboles. Cada banda vertical siempre ocupa uno. Con esas
 activa **repeat_y**, o dejarán un hueco al subir y bajar.
 
-**scroll_x** (o **scroll_y**, si las bandas son verticales) es entonces solo para los nodos que tiene debajo, y su autoscroll mueve
-todas las bandas.
+**scroll_x** y **autoscroll_x** (o **scroll_y** y **autoscroll_y**, si las bandas son verticales) son entonces solo para los nodos que
+tiene debajo: cada banda se mueve solo por sus propios números.
 
 ## Seguir al jugador con una cámara
 
 Abre la escena del jugador y añade un Camera2D bajo su primer nodo: la vista lo sigue. Activa **limit_to_map** y se detiene en
-los últimos tiles del TileMap, por muy largo que dibujes el nivel; sin él, se detiene en los cuatro límites. **smoothing** 3
+los últimos tiles de los TileMap de la escena, por muy largo que dibujes el nivel (los fondos no cuentan: un parallax distinto de 100, o
+un Parallax2D); sin él, se detiene en los cuatro límites. Con la cámara elegida, un recuadro rosa muestra dónde es. Solo detiene la
+vista: para que el jugador tampoco salga, pon un StaticBody2D al final. **smoothing** 3
 arranca y frena con suavidad, y 0 no.
+
+**O hazla un nodo del nivel**, con un script que recibe al jugador: así cada nivel tiene su cámara. Añade un Camera2D al nivel, el
+último del árbol, y en su script:
+
+```c
+#include "project.h"
+
+SCRIPT(PlayerCamera)
+{
+	EXPORT(Node *, target, NULL);   /* se elige en el inspector, entre los nodos de la escena */
+	EXPORT(bool, follow_x, true);
+	EXPORT(bool, follow_y, true);   /* desactivado: se queda a la altura donde la pongas */
+};
+
+void _process(Node *self)
+{
+	if (me->target == NULL) return;
+	if (me->follow_x) self->x = global_x(me->target);
+	if (me->follow_y) self->y = global_y(me->target);
+}
+```
+
+Elige al jugador en **target**. Los límites siguen contando: una cámara en y 112 muestra los primeros 224 puntos del nivel.
 
 ## Un proyecto
 
@@ -276,7 +309,7 @@ SIGNAL(died);                   /* una señal propia: SIGNAL_DIED */
 
 SCRIPT(Player)                  /* los datos de cada nodo que usa este script: me */
 {
-	EXPORT(fx, speed, 2);   /* en el inspector; un int o un fx */
+	EXPORT(fx, speed, 2);   /* en el inspector; un int, un fx o un bool */
 	int lives;              /* empieza en 0 */
 	Node *sprite;
 };
@@ -300,6 +333,7 @@ void _process(Node *self)       /* en cada fotograma */
 |---|---|
 | `_ready`, `_process`, `_exit_tree` | los mismos nombres, con `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
+| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Es NULL si no se elige ninguno, y cuando se libera |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |

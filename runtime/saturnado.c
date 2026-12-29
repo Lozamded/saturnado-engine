@@ -273,6 +273,25 @@ _animation_frame(const AnimationDef *animation, int step)
 	return (animation->frames != NULL) ? animation->frames[step] : (uint16_t)(animation->first + step);
 }
 
+static Node **
+_export_node(const Node *node, const Export *export)
+{
+	return (Node **)((char *)node->state + export->offset);
+}
+
+static void
+_export_set(Node *node, const Export *export, int32_t value)
+{
+	char * const field = (char *)node->state + export->offset;
+
+	if (export->kind == EXPORT_NUMBER) {
+		memcpy(field, &value, sizeof(value));
+	} else if (export->kind == EXPORT_BOOL) {
+		*(bool *)field = (value != 0);
+	}
+	/* A node: NULL, as calloc left it, until _instantiate has them all. */
+}
+
 static Node *
 _node_new(const NodeDef *def, Node *parent)
 {
@@ -377,10 +396,10 @@ _node_new(const NodeDef *def, Node *parent)
 			saturnado_panic("No memory for a script's state", node->script->name);
 		}
 		for (int i = 0; (exports != NULL) && (exports[i].name != NULL); i++) {
-			memcpy((char *)node->state + exports[i].offset, &exports[i].value, 4);
+			_export_set(node, &exports[i], exports[i].value);
 		}
 		for (int i = 0; i < def->export_count; i++) {
-			memcpy((char *)node->state + exports[def->exports[i].index].offset, &def->exports[i].value, 4);
+			_export_set(node, &exports[def->exports[i].index], def->exports[i].value);
 		}
 	}
 	return node;
@@ -416,6 +435,18 @@ _instantiate(const PackedScene *scene, Node *parent)
 		const NodeDef * const def = &scene->nodes[i];
 
 		made[i] = _node_new(def, (def->parent < 0) ? parent : made[def->parent]);
+	}
+	/* Now that they are all there, the ones that scripts were given. */
+	for (int i = 0; i < scene->node_count; i++) {
+		const NodeDef * const def = &scene->nodes[i];
+
+		for (int j = 0; j < def->export_count; j++) {
+			const Export * const export = &def->script->exports[def->exports[j].index];
+
+			if (export->kind == EXPORT_NODE) {
+				*_export_node(made[i], export) = made[def->exports[j].value];
+			}
+		}
 	}
 	for (int i = 0; i < scene->connection_count; i++) {
 		const ConnectionDef * const c = &scene->connections[i];
@@ -573,6 +604,23 @@ _free_flush(void)
 		}
 		if ((node->parent == NULL) || !(node->parent->flags & FLAG_FREE_QUEUED)) {
 			_unlink(node);
+		}
+	}
+	/* No script keeps a node that it was given and is no more. */
+	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		Node * const node = &_nodes[i];
+
+		if ((node->flags == 0) || (node->script == NULL) || (node->script->exports == NULL)) {
+			continue;
+		}
+		for (const Export *export = node->script->exports; export->name != NULL; export++) {
+			if (export->kind == EXPORT_NODE) {
+				Node ** const given = _export_node(node, export);
+
+				if ((*given != NULL) && ((*given)->flags & FLAG_FREE_QUEUED)) {
+					*given = NULL;
+				}
+			}
 		}
 	}
 	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
@@ -1126,8 +1174,18 @@ _map_place(int at, int size)
 }
 
 /*
+ * The VDP2 repeats every map. One that shouldn't has a screen of nothing after its last tiles: once they are off the
+ * screen, by either side, it stays there, where only that is seen. used: up to its last tile. screen: the screen's side.
+ */
+static int
+_map_once(int at, int used, int screen)
+{
+	return _clamp(at, -used, screen);
+}
+
+/*
  * A map with its bands: the map stays at the screen's left, and each line of the screen moves as the band of the picture
- * that it shows. x, y: the map's place, before the camera takes its part of x.
+ * that it shows. x, y: the map's place, before the camera and each band's autoscroll take their part of x.
  */
 static void
 _bands_draw(const Node *node, int x, int y, int camera_x)
@@ -1192,6 +1250,15 @@ _collect(Node *node, fx x, fx y, View view)
 		const TileMapResource * const resource = &_project->tile_maps[def->resource];
 		const int camera_x = def->own_x ? view.camera_x : view.x;
 		const int camera_y = def->own_y ? view.camera_y : view.y;
+
+		/* Its Parallax2D's autoscroll isn't a band's, the way the bands go: each has its own. */
+		if (def->own_x || (def->band_count > 0)) {
+			view.gone_x -= (int)(node->parent->autoscroll.x >> 16);
+		}
+		if (def->own_y) {
+			view.gone_y -= (int)(node->parent->autoscroll.y >> 16);
+		}
+
 		const int map_x = fx_to_int(x) - ((camera_x * def->parallax_x) >> 8) + view.gone_x +
 		    (int)(node->autoscroll.x >> 16);
 		const int map_y = fx_to_int(y) - ((camera_y * def->parallax_y) >> 8) + view.gone_y +
@@ -1201,8 +1268,11 @@ _collect(Node *node, fx x, fx y, View view)
 			_bands_draw(node, fx_to_int(x) + view.gone_x, map_y, view.camera_x);
 			break;
 		}
-		drawTileMap(*_tile_map(def->resource), _map_place(map_x, resource->width * resource->tile_size),
-		    _map_place(map_y, resource->height * resource->tile_size));
+		drawTileMap(*_tile_map(def->resource),
+		    def->repeat_x ? _map_place(map_x, resource->width * resource->tile_size)
+		                  : _map_once(map_x, resource->used_width * resource->tile_size, GAME_WIDTH),
+		    def->repeat_y ? _map_place(map_y, resource->height * resource->tile_size)
+		                  : _map_once(map_y, resource->used_height * resource->tile_size, GAME_HEIGHT));
 		break;
 	}
 	case SPRITE_2D:

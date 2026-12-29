@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox,
     QFileDialog, QFormLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget)
+    QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolBar, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import nodes
 from .assets import Assets
@@ -17,9 +17,10 @@ from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
 from .manager import project_title
-from .project import PROJECT_FILE, Project, ProjectError
+from .project import PROJECT_FILE, Project, ProjectError, join
 from .scene_tree import SceneTree
 from .sprite_frames import SpriteFrames
+from .tiles import Palette, pattern, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
 SCREEN_W, SCREEN_H = 320, 224
@@ -93,6 +94,7 @@ class Viewport(QWidget):
             painter.setPen(QColor("#ff8080"))
             painter.drawText(20, 30, str(e))
             return
+        items = self.shown(items)
         # Tile maps are the VDP2's: under everything else, or over it.
         is_map = lambda node: node["type"] == "TileMap" or (node["type"] == "Parallax2D" and nodes.value(node, "texture"))
         front = lambda node: node["type"] == "TileMap" and nodes.value(node, "front")
@@ -110,6 +112,12 @@ class Viewport(QWidget):
                 painter.drawRect(box)
         self.draw_bands(painter)
         self.draw_tool(painter)
+
+    def shown(self, items):
+        return items
+
+    def say(self, text):
+        self.window_.statusBar().showMessage(text)
 
     def band_extent(self, node, way=None):
         """The dots of a Parallax2D's texture that its bands share out."""
@@ -158,25 +166,32 @@ class Viewport(QWidget):
         return way, None
 
     def draw_tool(self, painter):
-        """The cells that the tile tool is over, with the tile it would put there."""
+        """The cells that the tile tool is over, with the tiles it would put there."""
         node = self.painting()
         if node is None or self.hover is None:
             return
         size, tool, picture = nodes.value(node, "tile_size"), self.window_.tool(), self.pixmap(nodes.value(node, "tileset"))
-        erase, first = False, self.hover
-        if self.drag and self.drag[0] == "rect":
-            _, erase, first = self.drag
-        spots = rectangle(first, self.hover)
+        brush, kind, erase, tiles = self.window_.brush, self.drag and self.drag[0], bool(self.drag and self.drag[1]), {}
+        spots = [self.hover]
+        if kind in ("rect", "pick"):
+            spots = rectangle(self.drag[2], self.hover)
+            tiles = pattern(spots, brush, spots[0]) if kind == "rect" else {}
+        elif tool in ("rect", "fill"):
+            tiles = pattern(spots, brush, self.hover)
+        elif tool != "pick":
+            tiles = stamp(self.hover, brush, self.drag[3] if kind == "paint" else None)
+            spots = sorted(tiles)
         x, y = self.window_.document.position(self.window_.document.selected)
         painter.save()
         painter.translate(int(x // 1), int(y // 1))
-        columns, tile = max(1, picture.width() // size), self.window_.tile
-        if tool != "pick" and not erase and not picture.isNull():
+        columns = max(1, picture.width() // size)
+        if not erase and not picture.isNull():
             painter.setOpacity(0.6)
-            for c, r in spots:
+            for (c, r), tile in tiles.items():
                 painter.drawPixmap(c * size, r * size, picture, tile % columns * size, tile // columns * size, size, size)
             painter.setOpacity(1)
-        (left, top), (right, bottom) = spots[0], spots[-1]
+        left, top = min(c for c, _ in spots), min(r for _, r in spots)
+        right, bottom = max(c for c, _ in spots), max(r for _, r in spots)
         painter.setPen(QPen(QColor("#ff5050" if erase else "#ffffff"), 0))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(left * size, top * size, (right - left + 1) * size, (bottom - top + 1) * size))
@@ -262,8 +277,40 @@ class Viewport(QWidget):
         elif kind == "Camera2D":
             painter.setPen(QPen(QColor("#b080ff"), 0, Qt.DotLine))
             painter.drawRect(QRectF(x - SCREEN_W / 2, y - SCREEN_H / 2, SCREEN_W, SCREEN_H))
+            if own and where == self.window_.document.selected:
+                left, top, right, bottom = self.camera_limits(node)
+                pen = QPen(QColor("#ff60ff"), 2)
+                pen.setCosmetic(True)
+                painter.setPen(pen)         # as far as the view goes
+                painter.drawRect(QRectF(left, top, right - left, bottom - top))
         if own or not self.boxes or self.boxes[-1][0] != where:
             self.boxes.append((where, box))
+
+    def camera_limits(self, camera):
+        """The left, top, right and bottom that stop a camera, as the engine finds them."""
+        sides = [nodes.value(camera, f"limit_{side}") for side in ("left", "top", "right", "bottom")]
+        if not nodes.value(camera, "limit_to_map"):
+            return sides
+        document, boxes = self.window_.document, []
+
+        def walk(node, x, y):
+            full = document.resolved(node)
+            x += float(nodes.value(full, "x"))
+            y += float(nodes.value(full, "y"))
+            if full["type"] == "Parallax2D":
+                return
+            if full["type"] == "TileMap" and nodes.value(full, "parallax_x") == nodes.value(full, "parallax_y") == 100:
+                (columns, rows), size = nodes.used_cells(nodes.value(full, "cells")), nodes.value(full, "tile_size")
+                if columns:
+                    left, top = int(x // 1), int(y // 1)
+                    boxes.append((left, top, left + columns * size, top + rows * size))
+            for child in full.get("children", []):
+                walk(child, x, y)
+        walk(document.scene["root"], 0, 0)
+        if not boxes:
+            return sides
+        left, top, right, bottom = zip(*boxes)
+        return [min(left), min(top), max(right), max(bottom)]
 
     def painting(self):
         """The TileMap chosen, if a tile tool is on."""
@@ -280,35 +327,44 @@ class Viewport(QWidget):
         size = nodes.value(self.painting(), "tile_size")
         return int(spot.x() // size), int(spot.y() // size)
 
-    def put(self, spots, erase, key=None):
-        self.changed(self.window_.document.paint(spots, -1 if erase else self.window_.tile, key))
-
-    def changed(self, change):
-        if change:
+    def put(self, tiles, erase, key=None):
+        if self.window_.document.paint(dict.fromkeys(tiles, -1) if erase else tiles, key):
             self.painted.emit()
             self.update()
 
-    def pick(self, cell):
-        cells, (column, row) = self.window_.document.cells(), cell
-        if 0 <= row < len(cells) and 0 <= column < len(cells[0]) and cells[row][column] >= 0:
-            self.window_.tile_choose(cells[row][column])
-            return True
-        return False
+    def pick(self, first, last):
+        """Takes the map's tiles from one cell to another as the brush, unless there are none."""
+        cells = self.window_.document.cells()
+        spots = rectangle(first, last)
+        across, down = {c for c, _ in spots}, {r for _, r in spots}
+        brush = [[cells[r][c] if 0 <= r < len(cells) and 0 <= c < len(cells[0]) else -1 for c in sorted(across)]
+                 for r in sorted(down)]
+        # Without its empty sides, so the corner put down is a tile's.
+        while brush and max(brush[0]) < 0:
+            brush.pop(0)
+        while brush and max(brush[-1]) < 0:
+            brush.pop()
+        if not brush:
+            return
+        used = [i for i in range(len(brush[0])) if any(row[i] >= 0 for row in brush)]
+        self.window_.brush_choose([row[used[0]:used[-1] + 1] for row in brush])
+        if self.window_.tool() == "pick":
+            self.window_.tools["paint"].setChecked(True)
 
     def tool_press(self, event):
         tool, cell, erase = self.window_.tool(), self.cell_at(event.position()), event.button() == Qt.RightButton
         self.hover = cell
         if tool == "pick" or event.modifiers() & Qt.ControlModifier:
-            if self.pick(cell) and tool == "pick":
-                self.window_.tools["paint"].setChecked(True)
+            self.drag = ("pick", False, cell)
         elif tool == "fill":
-            self.changed(self.window_.document.fill(*cell, -1 if erase else self.window_.tile))
+            spots = self.window_.document.touching(*cell)
+            self.put(spots if erase else pattern(spots, self.window_.brush, cell), erase)
         elif tool == "rect":
             self.drag = ("rect", erase, cell)
         else:
             self.stroke += 1
-            self.drag = ("paint", erase, cell)
-            self.put([cell], erase, ("paint", self.stroke))
+            self.drag = ("paint", erase, cell, cell)
+            self.put(stamp(cell, self.window_.brush), erase, ("paint", self.stroke))
         self.update()
 
     def mousePressEvent(self, event):
@@ -351,12 +407,12 @@ class Viewport(QWidget):
                 self.selected.emit(min(under)[2])
 
     def mouseMoveEvent(self, event):
-        if self.painting() is not None and (self.drag is None or self.drag[0] in ("paint", "rect")):
+        if self.painting() is not None and (self.drag is None or self.drag[0] in ("paint", "rect", "pick")):
             self.tool_move(self.cell_at(event.position()))
             return
         if self.drag is None:
             spot = self.scene_pos(event.position())
-            self.window_.statusBar().showMessage(f"{int(spot.x() // 1)}, {int(spot.y() // 1)}")
+            self.say(f"{int(spot.x() // 1)}, {int(spot.y() // 1)}")
             way, band = self.band_under(event.position()) if self.window_.document else (None, None)
             self.setCursor(Qt.ArrowCursor if band is None else
                            Qt.SplitVCursor if way == "horizontal" else Qt.SplitHCursor)
@@ -388,21 +444,29 @@ class Viewport(QWidget):
     def tool_move(self, cell):
         text = f"column {cell[0]}, row {cell[1]}"
         if self.drag and self.drag[0] == "paint":
-            _, erase, last = self.drag
-            self.put(line(last, cell), erase, ("paint", self.stroke))     # a fast mouse skips cells
-            self.drag = ("paint", erase, cell)
+            _, erase, last, start = self.drag
+            tiles = {}
+            for spot in line(last, cell):       # a fast mouse skips cells
+                tiles.update(stamp(spot, self.window_.brush, start))
+            self.put(tiles, erase, ("paint", self.stroke))
+            self.drag = ("paint", erase, cell, start)
         elif self.drag:
             first = self.drag[2]
             text += f": {abs(cell[0] - first[0]) + 1} x {abs(cell[1] - first[1]) + 1} tiles"
-        self.window_.statusBar().showMessage(text)
+        self.say(text)
         if cell != self.hover:
             self.hover = cell
             self.update()
 
     def mouseReleaseEvent(self, event):
         drag, self.drag = self.drag, None
-        if drag and drag[0] == "rect" and self.painting() is not None:
-            self.put(rectangle(drag[2], self.cell_at(event.position())), drag[1])
+        if drag and drag[0] in ("rect", "pick") and self.painting() is not None:
+            cell = self.cell_at(event.position())
+            if drag[0] == "pick":
+                self.pick(drag[2], cell)
+            else:
+                spots = rectangle(drag[2], cell)
+                self.put(spots if drag[1] else pattern(spots, self.window_.brush, spots[0]), drag[1])
             self.update()
 
     def leaveEvent(self, _):
@@ -413,11 +477,14 @@ class Viewport(QWidget):
         """Escape leaves a rectangle half drawn, or else the tool."""
         if event.key() != Qt.Key_Escape:
             super().keyPressEvent(event)
-        elif self.drag and self.drag[0] == "rect":
+        elif self.drag and self.drag[0] in ("rect", "pick"):
             self.drag = None
             self.update()
         else:
-            self.window_.tool_off()
+            self.escape(event)
+
+    def escape(self, event):
+        self.window_.tool_off()
 
     # A scene dragged from the list
 
@@ -441,54 +508,128 @@ class Viewport(QWidget):
         self.update()
 
 
-class Palette(QWidget):
-    """The tileset of the TileMap chosen: a click takes a tile, a right click makes it solid or not."""
-    def __init__(self, window):
-        super().__init__()
-        self.window_ = window
-        self.picture, self.size, self.solid = QPixmap(), 16, []
-        self.setToolTip("Click: the tile to paint. Right click: solid or not (red).")
+class MapView(Viewport):
+    """The view in the big tile editor: the tile tools alone, on the TileMap chosen."""
+    def __init__(self, window, say):
+        super().__init__(window)
+        self.say = say
+        self.placed = False         # moved or zoomed by hand: no longer fitted to the window
+        self.grid, self.others = True, True
+        self.setAcceptDrops(False)
 
-    def show_node(self, node):
-        self.size = nodes.value(node, "tile_size")
-        self.solid = nodes.value(node, "solid_tiles")
-        self.picture = self.window_.viewport.pixmap(nodes.value(node, "tileset"))
-        self.setFixedSize(max(32, self.picture.width() * 2), max(32, self.picture.height() * 2))
-        self.update()
+    def painting(self):
+        document = self.window_.document
+        return document.resolved(document.node())
 
-    def tile_at(self, point):
-        columns = self.picture.width() // self.size
-        column, row = int(point.x()) // (self.size * 2), int(point.y()) // (self.size * 2)
-        if column < columns and row < self.picture.height() // self.size:
-            return row * columns + column
-        return None
+    def shown(self, items):
+        return [i for i in items if self.others or i[1] == self.window_.document.selected]
 
-    def paintEvent(self, _):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#303440"))
-        if self.picture.isNull():
-            return
-        painter.drawPixmap(self.rect(), self.picture)
-        columns, side = max(1, self.picture.width() // self.size), self.size * 2
-        for tile in self.solid:
-            painter.fillRect(QRect(tile % columns * side, tile // columns * side, side, side), QColor(255, 40, 40, 80))
-        painter.setPen(QPen(QColor("#ffffff"), 2))
-        tile = self.window_.tile
-        painter.drawRect(QRect(tile % columns * side + 1, tile // columns * side + 1, side - 2, side - 2))
+    def fit(self):
+        """The whole height of the map, from its left side."""
+        cells, size = self.window_.document.cells(), nodes.value(self.painting(), "tile_size")
+        x, y = self.window_.document.position(self.window_.document.selected)
+        self.zoom = min(4.0, max(0.5, (self.height() - 40) / (len(cells) * size or SCREEN_H)))
+        self.pan = QPointF(20 - float(x) * self.zoom, 20 - float(y) * self.zoom)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.placed:
+            self.fit()
 
     def mousePressEvent(self, event):
-        tile = self.tile_at(event.position())
-        if tile is None:
+        self.placed = True
+        super().mousePressEvent(event)
+
+    def wheelEvent(self, event):
+        self.placed = True
+        super().wheelEvent(event)
+
+    def escape(self, event):
+        event.ignore()              # the dialog's: it closes
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        cells, side = self.window_.document.cells(), nodes.value(self.painting(), "tile_size") * self.zoom
+        if not self.grid or not cells or side < 6:
             return
-        if event.button() == Qt.RightButton:
-            solid = [t for t in self.solid if t != tile] if tile in self.solid else sorted([*self.solid, tile])
-            self.window_.set_prop("solid_tiles", solid)
-            self.solid = solid
-        else:
-            self.window_.tile_choose(tile)
-            if self.window_.tool() in (None, "pick"):
-                self.window_.tools["paint"].setChecked(True)
-        self.update()
+        x, y = self.window_.document.position(self.window_.document.selected)
+        left, top = self.pan.x() + int(x // 1) * self.zoom, self.pan.y() + int(y // 1) * self.zoom
+        right, bottom = left + len(cells[0]) * side, top + len(cells) * side
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor(255, 255, 255, 45), 0))
+        for i in range(len(cells[0]) + 1):
+            painter.drawLine(QPointF(left + i * side, top), QPointF(left + i * side, bottom))
+        for i in range(len(cells) + 1):
+            painter.drawLine(QPointF(left, top + i * side), QPointF(right, top + i * side))
+
+
+class TileEditor(QDialog):
+    """The TileMap chosen, big: its tileset beside the map. It changes the scene as the main window does."""
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_, document = window, window.document
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
+        self.resize(window.size() * 0.94)
+        document.end_group()
+        # What was done before this opened isn't undone from here: it may be about another node.
+        self.before = [steps[-1] if steps else None for steps in (document.undos, document.redos)]
+        self.note = QLabel()
+        self.view = MapView(window, self.note.setText)
+        self.view.painted.connect(window.painted)
+        width = window.viewport.pixmap(nodes.value(self.view.painting(), "tileset")).width()
+        self.palette_ = Palette(window, max(2, min(4, 520 // max(1, width))))
+
+        bar = QToolBar()
+        bar.addActions(list(window.tools.values()))
+        bar.addSeparator()
+        for text, key, slot in (("Undo", "Ctrl+Z", lambda: self.step(0)), ("Redo", "Ctrl+Shift+Z", lambda: self.step(1)),
+                                ("Save", "Ctrl+S", lambda: (window.guard(window.save), self.show_node()))):
+            made = bar.addAction(text)
+            made.setShortcut(QKeySequence(key))
+            made.setToolTip(f"{text} ({key})")
+            made.triggered.connect(lambda _=False, slot=slot: slot())
+        bar.addSeparator()
+        self.size_button = QPushButton(autoDefault=False)
+        self.size_button.clicked.connect(lambda: window.map_resize(self))
+        bar.addWidget(self.size_button)
+        bar.addSeparator()
+        for name, text in (("grid", "Grid"), ("others", "Other nodes")):
+            box = QCheckBox(text, checked=True)
+            box.toggled.connect(lambda on, name=name: (setattr(self.view, name, on), self.view.update()))
+            bar.addWidget(box)
+
+        tileset = QScrollArea()
+        tileset.setWidget(self.palette_)
+        split = QSplitter()
+        split.addWidget(tileset)
+        split.addWidget(self.view)
+        split.setStretchFactor(1, 1)
+        split.setSizes([min(self.width() // 2, max(200, width * self.palette_.scale + 24)), self.width()])
+        close = QPushButton("Close", autoDefault=False)
+        close.clicked.connect(self.accept)
+        below = QHBoxLayout()
+        below.addWidget(self.note, 1)
+        below.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(bar)
+        layout.addWidget(split, 1)
+        layout.addLayout(below)
+        self.note.setText("Wheel: zoom (Ctrl+wheel over the tileset). Middle button: moves the view.")
+        self.show_node()
+
+    def step(self, redo):
+        document = self.window_.document
+        steps = document.redos if redo else document.undos
+        if steps and steps[-1] is not self.before[redo]:
+            self.window_.edit(document.redo if redo else document.undo)
+
+    def show_node(self):
+        """After the scene changed."""
+        node, cells = self.view.painting(), self.window_.document.cells()
+        self.setWindowTitle(f"{'*' if self.window_.document.dirty else ''}{node['name']} - Tile editor")
+        self.size_button.setText(f"{len(cells[0]) if cells else 0} x {len(cells)} tiles - Resize...")
+        self.palette_.show_node(node)
+        self.view.update()
 
 
 class ResizeMap(QDialog):
@@ -526,11 +667,13 @@ class ResizeMap(QDialog):
                                      self.right.currentIndex() == 1, self.bottom.currentIndex() == 1)
 
     def check(self):
-        _, cut = self.result_cells()
+        cells, cut = self.result_cells()
         size = nodes.value(self.document.resolved(self.document.node()), "tile_size")
         columns, rows = self.columns.value(), self.rows.value()
+        node = self.document.resolved(self.document.node())
+        across, down = nodes.map_size(cells, size, nodes.value(node, "repeat_x"), nodes.value(node, "repeat_y"))
         text = (f"{columns * size} x {rows * size} dots: {columns * size / SCREEN_W:.1f} x {rows * size / SCREEN_H:.1f} "
-                f"screens. About {columns * rows * MAP_CELL_BYTES / 1024:.0f} KB of the Saturn's 1 MB of main RAM.")
+                f"screens. About {across * down * MAP_CELL_BYTES / 1024:.0f} KB of the Saturn's 1 MB of main RAM.")
         if cut:
             text += f"<br><b>It cuts off {cut} tile{'s' if cut > 1 else ''}.</b>"
         if self.right.currentIndex() or self.bottom.currentIndex():
@@ -546,7 +689,8 @@ class Window(QMainWindow):
         self.session = session
         self.leaving = False
         self.document = None
-        self.tile = 0
+        self.brush = [[0]]          # the tiles to paint with: tiles.py
+        self.tile_editor = None     # the big one, while it is open
         self.process = None
         self.filling = False
         self.resize(1360, 820)
@@ -646,16 +790,16 @@ class Window(QMainWindow):
         action("Down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down", "After its sibling: drawn over it")
         bar.addSeparator()
         self.tools = {}
-        group = QActionGroup(self)
+        group = self.tool_group = QActionGroup(self)
         group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
         for name, text, key, tip in (
                 ("paint", "Paint", "T", "left paints, right erases"),
                 ("rect", "Rectangle", "R", "drag with the left button to fill it, with the right one to empty it"),
                 ("fill", "Fill", "G", "changes the tile clicked and all like it that touch it; right empties them"),
-                ("pick", "Pick", "I", "takes the tile clicked, to paint with it")):
+                ("pick", "Pick", "I", "takes the tile clicked, or a block of them if dragged, to paint with")):
             made = QAction(text, self, checkable=True)
             made.setShortcut(key)
-            made.setToolTip(f"Tiles: {tip} ({key})" + ("" if name == "pick" else ". Ctrl+click picks a tile"))
+            made.setToolTip(f"Tiles: {tip} ({key})" + ("" if name == "pick" else ". Ctrl+click or Ctrl+drag picks tiles"))
             made.toggled.connect(self.tool_toggled)
             group.addAction(made)
             bar.addAction(made)
@@ -680,8 +824,9 @@ class Window(QMainWindow):
             action.setChecked(False)
 
     def tool_toggled(self, on):
-        self.viewport.drag = None
-        self.viewport.update()
+        for view in self.views():
+            view.drag = None
+            view.update()
         if not on or self.document is None or self.document.resolved(self.document.node())["type"] == "TileMap":
             return
         maps = []
@@ -698,23 +843,66 @@ class Window(QMainWindow):
             self.statusBar().showMessage("Choose which TileMap to change in the scene tree" if maps
                                          else "This scene has no TileMap: add one with + Node")
 
-    def tile_choose(self, tile):
-        self.tile = tile
+    @property
+    def tile(self):
+        """The brush's first tile; set, the only one."""
+        return next(tile for row in self.brush for tile in row if tile >= 0)
+
+    @tile.setter
+    def tile(self, tile):
+        self.brush = [[tile]]
+
+    def views(self):
+        return [self.viewport, *([self.tile_editor.view] if self.tile_editor else [])]
+
+    def brush_choose(self, brush):
+        self.brush = brush
         if "cells" in self.fields:
             self.fields["cells"].update()
-        self.viewport.update()
+        if self.tile_editor:
+            self.tile_editor.palette_.update()
+        for view in self.views():
+            view.update()
+
+    def solid_set(self, tiles):
+        self.set_prop("solid_tiles", tiles)
+        node = self.document.resolved(self.document.node())
+        self.fields["cells"].show_node(node)
+        if self.tile_editor:
+            self.tile_editor.show_node()
 
     def painted(self):
         self.update_title()
         self.map_size_show()
+        if self.tile_editor:
+            self.tile_editor.show_node()
+        self.viewport.update()
+
+    def tiles_expand(self):
+        """The big tile editor, until it is closed."""
+        off = self.tool() is None
+        if off:
+            self.tools["paint"].setChecked(True)
+        self.tool_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.Exclusive)      # there, always one
+        self.tile_editor = TileEditor(self)
+        try:
+            self.tile_editor.exec()
+        finally:
+            self.tile_editor.deleteLater()
+            self.tile_editor = None
+            self.tool_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
+            if off:
+                self.tool_off()
+            self.document.end_group()
+            self.viewport.update()
 
     def map_size_show(self):
         if "map_size" in self.fields:
             cells = self.document.cells()
             self.fields["map_size"].setText(f"{len(cells[0]) if cells else 0} x {len(cells)} tiles - Resize...")
 
-    def map_resize(self):
-        dialog = ResizeMap(self.document, self)
+    def map_resize(self, parent=None):
+        dialog = ResizeMap(self.document, parent or self)
         if dialog.exec() == QDialog.Accepted:
             cells, _ = dialog.result_cells()
             if cells != self.document.cells():
@@ -733,7 +921,7 @@ class Window(QMainWindow):
         if any(tile >= 0 for row in self.document.cells() for tile in row) and QMessageBox.question(
                 self, "Saturnado", f"Replace the tiles that {node['name']} has now?") != QMessageBox.Yes:
             return
-        self.edit(lambda: self.document.set_prop("cells", cells))
+        self.edit(lambda: self.document.set_props({"cells": cells, "repeat_x": True, "repeat_y": True}))
 
     def band_put(self, i, part, v, key):
         """A band's start (part 0), speed (1) or autoscroll (2), from the inspector or the view."""
@@ -763,7 +951,7 @@ class Window(QMainWindow):
         try:
             slot()
         except (ProjectError, OSError) as e:
-            QMessageBox.warning(self, "Saturnado", str(e))
+            QMessageBox.warning(self.tile_editor or self, "Saturnado", str(e))
 
     # Projects
 
@@ -900,6 +1088,8 @@ class Window(QMainWindow):
         self.signals_fill()
         self.viewport.update()
         self.update_title()
+        if self.tile_editor:
+            self.tile_editor.show_node()
 
     def update_title(self):
         self.setWindowTitle(f"{'*' if self.document.dirty else ''}{self.document.path} - "
@@ -1056,6 +1246,9 @@ class Window(QMainWindow):
         if self.filling:
             return
         self.document.set_prop(name, value, ("prop", name))
+        node = self.document.resolved(self.document.node())
+        if node["type"] == "Camera2D":
+            self.camera_limits_show(node)
         self.viewport.update()
         self.update_title()
         self.sprite_frames_show()
@@ -1092,11 +1285,16 @@ class Window(QMainWindow):
                 area.setWidget(palette)
                 area.setMinimumHeight(110)
                 form.addRow(area)
+                big = self.fields["expand"] = QPushButton("Expand...")
+                big.setToolTip("The tileset and the map in a big window of their own")
+                # Once the click has ended: what is done there fills the inspector again, this button included.
+                big.clicked.connect(lambda: QTimer.singleShot(0, self.tiles_expand))
+                form.addRow("", big)
                 self.fields["map_size"] = QPushButton()
                 self.fields["map_size"].clicked.connect(lambda: self.guard(self.map_resize))
                 form.addRow("size", self.fields["map_size"])
                 whole = QPushButton("Fill with the whole picture")
-                whole.setToolTip("Puts every tile in its place: for a background that is one picture. It repeats on every side.")
+                whole.setToolTip("Puts every tile in its place: for a background that is one picture. It repeats on every side: see repeat_x and repeat_y.")
                 whole.clicked.connect(lambda: self.guard(self.map_from_picture))
                 form.addRow("", whole)
                 self.map_size_show()
@@ -1105,8 +1303,10 @@ class Window(QMainWindow):
                 self.fields[name] = Bands(self, node)
                 form.addRow(name, self.fields[name])
                 if value and not node.get("children"):
-                    # The bands' speeds are in its place; with nodes under it, it is still theirs.
-                    self.fields[nodes.band_speed(value["direction"])].setEnabled(False)
+                    # The bands' own are in their place; with nodes under it, they are still those nodes'.
+                    for whole in nodes.band_speed(value["direction"]):
+                        self.fields[whole].setEnabled(False)
+                        self.fields[whole].setToolTip("Each band has its own, below")
                 continue
             field = self.field(name, schema, value, self.set_prop)
             field.setToolTip(schema["doc"])
@@ -1116,6 +1316,8 @@ class Window(QMainWindow):
                 none = QPushButton("Take the picture off")
                 none.clicked.connect(lambda _=False, name=name: self.set_and_show(name, ""))
                 form.addRow("", none)
+        if node["type"] == "Camera2D":
+            self.camera_limits_show(node)
         self.script_rows(form, node, own)
         self.inspector.setWidget(panel)
         self.filling = False
@@ -1199,6 +1401,15 @@ class Window(QMainWindow):
             return
         self.set_and_show(name, Path(path).resolve().relative_to(self.project.folder).as_posix())
 
+    def camera_limits_show(self, node):
+        """limit_to_map takes the place of the four: they show where it stops."""
+        for side, limit in zip(("left", "top", "right", "bottom"), self.viewport.camera_limits(node)):
+            field = self.fields[f"limit_{side}"]
+            field.setEnabled(not nodes.value(node, "limit_to_map"))
+            field.blockSignals(True)
+            field.setValue(limit)
+            field.blockSignals(False)
+
     def script_rows(self, form, node, own):
         script = node.get("script")
         if "instance" in own:
@@ -1226,15 +1437,36 @@ class Window(QMainWindow):
         info = self.project.scripts.get(script)
         for export in info.exports if info else []:
             value = node.get("exports", {}).get(export["name"])
+            if export["kind"] == "node":
+                form.addRow(export["name"], self.node_choice(export["name"], value, own))
+                continue
+            if value is None and export["kind"] == "bool":
+                value = export["text"] == "true"
             if value is None:
                 try:
                     value = float(export["text"])
                 except ValueError:
                     value = 0       # an expression: the compiler knows it, the inspector doesn't
-            value = int(value) if export["kind"] == "int" else value
-            field = self.field(export["name"], {"kind": export["kind"]}, value, self.set_export)
+            value = int(value) if export["kind"] == "int" else bool(value) if export["kind"] == "bool" else value
+            field = self.fields[f"export.{export['name']}"] = self.field(export["name"], {"kind": export["kind"]}, value, self.set_export)
             field.setToolTip(f"The script's own: {export['text']}")
             form.addRow(export["name"], field)
+
+    def node_choice(self, name, value, own):
+        """The list of the scene's nodes, for a script's EXPORT(Node *, ...)."""
+        if value and name not in own.get("exports", {}):
+            value = join(self.document.name_path(self.document.selected), value)    # the instance's own, inside it
+        field = self.fields[f"export.{name}"] = QComboBox()
+        field.setToolTip("The script's own: a node of this scene")
+        paths = self.document.node_paths()
+        field.addItem("(none)", "")
+        for path in paths:
+            field.addItem(path if path != "." else f". ({self.document.scene['root']['name']})", path)
+        if value and value not in paths:
+            field.addItem(value, value)         # inside an instance
+        field.setCurrentIndex(field.findData(value or ""))
+        field.currentIndexChanged.connect(lambda i: self.set_export(name, field.itemData(i)))
+        return field
 
     def edit_later(self, change):
         QTimer.singleShot(0, lambda: self.guard(lambda: self.edit(change)))
@@ -1275,12 +1507,7 @@ class Window(QMainWindow):
         info = self.project.scripts.get(node.get("script"))
         own = {"Area2D": nodes.SIGNALS[:4], "Timer": ["timeout"], "AnimatedSprite2D": ["animation_finished"]}
         signal.addItems([*(info.signals if info else []), *own.get(node["type"], [])])
-
-        def walk(n, where):
-            to.addItem(self.document.name_path(where))
-            for i, child in enumerate(n.get("children", [])):
-                walk(child, where + (i,))
-        walk(self.document.scene["root"], ())
+        to.addItems(self.document.node_paths())
 
         def methods(*_):
             method.clear()

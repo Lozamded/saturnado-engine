@@ -118,12 +118,18 @@ class ScriptInfo:
         self.name = names[0]
         self.exports = []
         for kind, field, default in re.findall(
-                r"\bEXPORT\(\s*(\w+)\s*,\s*(\w+)\s*,\s*((?:[^()]|\([^()]*\))+?)\s*\)\s*;", text):
-            if kind not in ("int", "fx"):
-                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int or an fx")
-            self.exports.append(dict(name=field, kind="int" if kind == "int" else "fixed", text=default))
+                r"\bEXPORT\(\s*(Node\s*\*|\w+)\s*,\s*(\w+)\s*,\s*((?:[^()]|\([^()]*\))+?)\s*\)\s*;", text):
+            kinds = {"int": "int", "fx": "fixed", "bool": "bool", "Node*": "node"}
+            kind = "".join(kind.split())
+            if kind not in kinds:
+                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int, an fx, a bool or a Node *")
+            if kind == "bool" and default not in ("true", "false"):
+                raise ProjectError(f"{path}: EXPORT(bool, {field}, {default}): true or false")
+            if kind == "Node*" and default != "NULL":
+                raise ProjectError(f"{path}: EXPORT(Node *, {field}, NULL): the node is chosen in the inspector")
+            self.exports.append(dict(name=field, kind=kinds[kind], text=default))
         if len(self.exports) != len(re.findall(r"\bEXPORT\(", text)):
-            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int or fx, name, value);")
+            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, fx, bool or Node *, name, value);")
         self.signals = re.findall(r"\bSIGNAL\(\s*(\w+)\s*\)", text)
         self.callbacks, self.functions, self.prototypes, self.defined = [], [], {}, set()
         node = ["Node", "*"]
@@ -302,6 +308,7 @@ class Project:
         def walk(node, where):
             if "instance" in node:
                 inner, inner_connections = self.expand(node["instance"], _inside + (path,))
+                exports_moved(inner, where)
                 inner["name"] = node["name"]
                 inner["props"] = {**inner.get("props", {}), **node.get("props", {})}
                 inner["exports"] = {**inner.get("exports", {}), **node.get("exports", {})}
@@ -318,6 +325,15 @@ class Project:
             return node
 
         return walk(scene["root"], "."), connections
+
+
+def exports_moved(node, where):
+    """The nodes given to scripts are paths from their scene's root: now that it is at where, from the one above."""
+    for name, value in node.get("exports", {}).items():
+        if isinstance(value, str) and value:
+            node["exports"][name] = join(where, value)
+    for child in node.get("children", []):
+        exports_moved(child, where)
 
 
 def join(a, b):
