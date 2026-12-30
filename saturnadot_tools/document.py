@@ -3,7 +3,7 @@ import copy
 import json
 
 from . import nodes
-from .project import ProjectError, scene_renamed
+from .project import ProjectError, file_name, scene_renamed, symbol
 
 MAP_SIDE_MAX = 256
 
@@ -156,6 +156,72 @@ class Document:
             raise ProjectError(f"{path} holds this scene: it can't go inside itself")
         name = path.rsplit("/", 1)[-1].removesuffix(".scene")
         self.add({"name": name[:1].upper() + name[1:], "instance": path, **({"props": props} if props else {})})
+
+    def branch_problem(self):
+        """Why the node chosen can't be made a scene, or None."""
+        if not self.selected:
+            return "The first node is this scene already: choose one under it"
+        if "instance" in self.node():
+            return f"{self.node()['name']} is a scene already: {self.node()['instance']}"
+        return None
+
+    def save_branch(self, name):
+        """The node chosen and all under it go to a scene file of their own, and an instance of it takes their place.
+
+        The game is the same: the instance keeps the position, and what crosses from one scene to the other stays here.
+        Returns the new scene's path.
+        """
+        if self.branch_problem():
+            raise ProjectError(self.branch_problem())
+        path = f"scenes/{file_name(name).lower().replace('-', '_')}.scene"
+        if (self.project.folder / path).exists():
+            raise ProjectError(f"{path} exists already")
+        for other in self.project.scene_paths():
+            if symbol(other) == symbol(path):
+                raise ProjectError(f"{other} has the same name in C, scene_{symbol(path)}")
+
+        here = self.name_path(self.selected)
+        root = copy.deepcopy(self.node())
+        instance = {"name": root["name"], "instance": path}
+
+        def inside(target):
+            return target == here or target.startswith(here + "/")
+
+        def cut(target):
+            return target[len(here) + 1:] or "."
+
+        place = {k: root["props"].pop(k) for k in ("x", "y") if k in root.get("props", {})}
+        if place:
+            instance["props"] = place
+        stack = [(root, here)]
+        while stack:
+            node, where = stack.pop()
+            for export, value in list(node.get("exports", {}).items()):
+                if not isinstance(value, str) or not value:
+                    continue
+                if inside(value):
+                    node["exports"][export] = cut(value)
+                elif node is root:              # the instance can be given a node of this scene
+                    instance.setdefault("exports", {})[export] = node["exports"].pop(export)
+                else:
+                    raise ProjectError(f"{where}'s {export} is {value}, which would be left out of the new scene: "
+                                       f"take it off, or save as a scene a node that holds both")
+            stack += [(child, f"{where}/{child['name']}") for child in node.get("children", [])]
+        for key in ("props", "exports"):
+            if key in root and not root[key]:
+                del root[key]
+
+        own, kept = [], []
+        for c in self.scene["connections"]:
+            if inside(c["from"]) and inside(c["to"]):
+                own.append({**c, "from": cut(c["from"]), "to": cut(c["to"])})
+            else:
+                kept.append(c)
+        self.project.save_scene(path, {"root": root, "connections": own})
+        self.checkpoint()
+        self.scene["connections"] = kept
+        self.node(self.selected[:-1])["children"][self.selected[-1]] = instance
+        return path
 
     def delete(self):
         if not self.selected:

@@ -320,6 +320,7 @@ _node_new(const NodeDef *def, Node *parent)
 	node->type = def->type;
 	node->visible = def->visible;
 	node->z_index = def->z_index;
+	node->groups = def->groups;
 	node->x = def->x;
 	node->y = def->y;
 	node->parent = parent;
@@ -364,6 +365,15 @@ _node_new(const NodeDef *def, Node *parent)
 		node->rect.width = rect->width;
 		node->rect.height = rect->height;
 		node->rect.color = rect->color;
+		break;
+	}
+	case CHARACTER_BODY_2D: {
+		const ShapeDef * const shape = def->data;
+
+		node->body.shape.x = shape->x;
+		node->body.shape.y = shape->y;
+		node->body.shape.width = shape->width;
+		node->body.shape.height = shape->height;
 		break;
 	}
 	case AREA_2D:
@@ -806,6 +816,10 @@ _box(const Node *node, fx x, fx y)
 {
 	const ShapeDef * const shape = node->def->data;
 
+	if (node->type == CHARACTER_BODY_2D) {
+		return (Box){ fx_to_int(x) + node->body.shape.x, fx_to_int(y) + node->body.shape.y,
+		    node->body.shape.width, node->body.shape.height };
+	}
 	return (Box){ fx_to_int(x) + shape->x, fx_to_int(y) + shape->y, shape->width, shape->height };
 }
 
@@ -935,6 +949,13 @@ _slide(const Node *body, fx *x, fx *y, fx *position, fx distance)
 	return false;
 }
 
+bool
+test_move(Node *body, fx x, fx y)
+{
+	_blockers_find(body);
+	return _blocked(body, global_x(body) + x, global_y(body) + y);
+}
+
 void
 move_and_slide(Node *body)
 {
@@ -1023,6 +1044,17 @@ _areas_process(void)
 			}
 		}
 	}
+}
+
+Node *
+area_touching(const Node *area, int group)
+{
+	for (int i = 0; i < area->area.count; i++) {
+		if (is_in_group(area->area.overlaps[i], group)) {
+			return area->area.overlaps[i];
+		}
+	}
+	return NULL;
 }
 
 /* The camera. */

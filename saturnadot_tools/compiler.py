@@ -58,6 +58,7 @@ class Compiler:
                 raise ProjectError(f"SIGNAL({name}): the engine has a signal of that name")
             self.signals[name] = nodes.SIGNAL_USER + i
         self.custom_signals = custom
+        self.groups = {}                # name: its bit
         taken = {}
         for path, info in project.scripts.items():
             if taken.setdefault(info.name, path) != path:
@@ -293,6 +294,11 @@ class Compiler:
 
     def _node(self, node, parent, ident, where, tables, textures, map_nodes):
         kind = node["type"]
+        groups = 0
+        for group in nodes.groups(node):
+            if not IDENTIFIER.match(group):
+                raise ProjectError(f"{where}: the group {group!r}: letters, numbers and _, and commas between groups")
+            groups |= 1 << self.groups.setdefault(group, len(self.groups))
         get = lambda name: nodes.value(node, name)
         flag = lambda name: "true" if get(name) else "false"
         data = None
@@ -392,7 +398,7 @@ class Compiler:
             tables.append(f"static const ExportValue {ident}_exports[] = {{ {', '.join(exports)} }};")
         return (f"{{ {c_string(node['name'])}, {parent}, {nodes.C_TYPES[kind]}, {flag('visible')}, {get('z_index')}, "
                 f"{fixed(get('x'))}, {fixed(get('y'))}, {f'&{ident}_data' if data else 'NULL'}, {script}, "
-                f"{ident + '_exports' if exports else 'NULL'}, {len(exports)} }}")
+                f"{ident + '_exports' if exports else 'NULL'}, {len(exports)}, {groups:#x} }}")
 
     # The files
 
@@ -413,6 +419,14 @@ class Compiler:
         if len(actions) > 32:
             raise ProjectError("more than 32 input actions")
 
+        for file, info in self.project.scripts.items():
+            for group in info.groups:
+                if group not in self.groups:
+                    self.warnings.append(f"{file}: no node is in the group {group!r}: is it written the same in the inspector?")
+                    self.groups[group] = len(self.groups)
+        if len(self.groups) > 32:
+            raise ProjectError(f"more than 32 groups: {', '.join(self.groups)}")
+
         header = ["/* Written by Saturnadot from the project: don't edit. */", "#ifndef PROJECT_H", "#define PROJECT_H",
                   "#include <saturnadot.h>", ""]
         if actions:
@@ -420,6 +434,8 @@ class Compiler:
         if self.custom_signals:
             header.append("enum { " + ", ".join(
                 f"SIGNAL_{s.upper()} = {self.signals[s]}" for s in self.custom_signals) + " };")
+        if self.groups:
+            header.append("enum { " + ", ".join(f"GROUP_{g.upper()}" for g in self.groups) + " };")
         header += [f"extern const PackedScene scene_{s};" for s in symbols] + ["", "#endif", ""]
         write_if_changed(self.out / "project.h", "\n".join(header))
 

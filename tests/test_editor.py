@@ -679,6 +679,80 @@ class Editor(unittest.TestCase):
         window.edit(document.undo)
         self.assertFalse(document.dirty)
 
+    def test_a_node_is_saved_as_a_scene(self):
+        """The game is the same after it, for each node that can be: only the files change."""
+        window = self.window
+        project = window.project
+
+        def game():
+            root, connections = project.expand("scenes/level.scene")
+
+            def plain(node):
+                return {**{k: v for k, v in node.items() if v not in ({}, [])},
+                        "children": [plain(c) for c in node.get("children", [])]}
+            return plain(root), sorted(json.dumps(c, sort_keys=True) for c in connections)
+
+        before, tried = game(), 0
+        for number, child in enumerate(list(window.document.scene["root"]["children"])):
+            window.select((number,))
+            if "instance" in child:
+                with self.assertRaisesRegex(ProjectError, "is a scene already"):
+                    window.document.save_branch("again")
+                continue
+            tried += 1
+            with mock.patch("saturnadot_tools.editor.QInputDialog.getText", return_value=(f"Part {number}", True)):
+                window.branch_save()
+            self.assertEqual(window.document.node()["instance"], f"scenes/part_{number}.scene")
+            self.assertEqual(window.scenes.currentItem().text(), f"scenes/part_{number}.scene")
+            window.save()
+            self.assertEqual(game(), before, child["name"])
+        self.assertGreater(tried, 2)
+        Compiler(Project(self.folder), self.temporary / "out").compile()
+        window.edit(window.document.undo)               # the last one is whole again, and still chosen
+        self.assertNotIn("instance", window.document.node())
+        with self.assertRaisesRegex(ProjectError, "exists already"):
+            window.document.save_branch("coin")
+        window.document.selected = ()
+        with self.assertRaisesRegex(ProjectError, "this scene already"):
+            window.document.save_branch("all")
+
+    def test_what_a_script_is_given_survives_a_new_scene(self):
+        window, document = self.window, self.window.document
+        document.scene = {"root": {"name": "Main", "type": "Node2D", "children": [
+            {"name": "Hero", "type": "Node2D", "props": {"x": 5}},
+            {"name": "Eye", "type": "Node2D", "props": {"x": 7, "y": 9, "z_index": 3},
+             "exports": {"far": "Hero", "near": "Eye/Lid", "me": "Eye", "speed": 2},
+             "children": [{"name": "Lid", "type": "Node2D", "exports": {"up": "Eye"}}]},
+            {"name": "Watcher", "type": "Node2D", "exports": {"what": "Eye/Lid"}}]},
+            "connections": [{"from": "Eye/Lid", "signal": "a", "to": "Eye", "method": "m"},
+                            {"from": "Eye/Lid", "signal": "a", "to": "Hero", "method": "m"}]}
+        window.project.save_scene("scenes/whole.scene", document.scene)
+        document.selected = (1,)
+        document.save_branch("eye")
+        self.assertEqual(document.node(), {"name": "Eye", "instance": "scenes/eye.scene", "props": {"x": 7, "y": 9},
+                                           "exports": {"far": "Hero"}})
+        made = window.project.load_scene("scenes/eye.scene")
+        self.assertEqual(made["root"]["props"], {"z_index": 3})
+        self.assertEqual(made["root"]["exports"], {"near": "Lid", "me": ".", "speed": 2})
+        self.assertEqual(made["root"]["children"][0]["exports"], {"up": "."})
+        self.assertEqual(made["connections"], [{"from": "Lid", "signal": "a", "to": ".", "method": "m"}])
+        self.assertEqual([c["to"] for c in document.scene["connections"]], ["Hero"])
+        window.project.save_scene("scenes/parts.scene", document.scene)
+        whole, parts = (window.project.expand(f"scenes/{n}.scene") for n in ("whole", "parts"))
+        self.assertEqual(whole[0], parts[0])
+        self.assertCountEqual(whole[1], parts[1])
+        # a node inside that was given one outside: said, and nothing changes
+        document.undo()
+        document.scene["root"]["children"][1]["children"][0]["exports"]["up"] = "Hero"
+        document.selected = (1,)
+        text = json.dumps(document.scene)
+        with self.assertRaisesRegex(ProjectError, "Eye/Lid's up is Hero"):
+            document.save_branch("eye2")
+        self.assertEqual(json.dumps(document.scene), text)
+        self.assertFalse((self.folder / "scenes/eye2.scene").exists())
+        for path in ("whole", "parts", "eye"):
+            (self.folder / f"scenes/{path}.scene").unlink()
+
     def test_a_drop_on_the_view(self):
         self.window.scenes.setCurrentRow(self.window.project.scene_paths().index("scenes/coin.scene"))
         data = self.window.scenes.mimeData(self.window.scenes.selectedItems())

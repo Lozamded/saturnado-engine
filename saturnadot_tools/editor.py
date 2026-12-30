@@ -17,7 +17,7 @@ from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
 from .manager import project_title
-from .project import PROJECT_FILE, Project, ProjectError, join
+from .project import PROJECT_FILE, Project, ProjectError, join, plain_name
 from .scene_tree import SceneTree
 from .sprite_frames import SpriteFrames
 from .tiles import Palette, pattern, stamp
@@ -1136,7 +1136,28 @@ class Window(QMainWindow):
         menu.addAction("Rename", self.node_rename_start)
         menu.addAction("Duplicate", lambda: self.guard(lambda: self.edit(self.document.duplicate)))
         menu.addAction("Delete", lambda: self.guard(lambda: self.edit(self.document.delete)))
+        menu.addSeparator()
+        problem = self.document.branch_problem()
+        save = menu.addAction("Save as scene...", lambda: self.guard(self.branch_save))
+        save.setEnabled(problem is None)
+        save.setToolTip(problem or "The node and all under it, in a scene file to use again: an instance of it stays here")
+        menu.setToolTipsVisible(True)
         menu.exec(self.tree.viewport().mapToGlobal(point))
+
+    def branch_save(self):
+        self.name_commit()
+        name = self.document.node()["name"]
+        name, ok = QInputDialog.getText(self, "Save as scene", f"{name} and all under it. The new scene's name:",
+                                        text=plain_name(name))
+        if not ok:
+            return
+        path = self.document.save_branch(name)
+        self.refresh()
+        self.files_fill()
+        for item in self.scenes.findItems(path, Qt.MatchExactly):
+            self.scenes.setCurrentItem(item)
+        self.log.appendPlainText(f"{path} is a new scene, and {self.document.name_path(self.document.selected)} is an "
+                                 f"instance of it now. Save {self.document.path} too, to keep it so")
 
     def asset_chosen(self):
         """Whether the list of assets was clicked last: Delete, Duplicate and Rename are for its file then."""

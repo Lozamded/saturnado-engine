@@ -481,6 +481,56 @@ void _exit_tree(Node *self) { other_help(self, 1); }
         for frame, text in ((1, "CALLS 1"), (2, "CALLS 1"), (3, "CALLS 2"), (5, "CALLS 3"), (9, "CALLS 3")):
             self.assertIn(text, shown[frame])
 
+    def test_a_body_changes_its_shape(self):
+        """It is stuck under a ceiling until it is lower; an area over its head loses it too."""
+        box = lambda name, kind, y, h, **more: {"name": name, "type": kind, "props": {
+            "shape_x": -20, "shape_y": y, "shape_w": 40, "shape_h": h, **more}}
+        body = {"name": "Body", "type": "CharacterBody2D", "script": "scripts/other.c",
+                "props": {"shape_x": -5, "shape_y": -10, "shape_w": 10, "shape_h": 20}}
+        (self.folder / "scenes/main.scene").write_text(json.dumps({"root": {
+            "name": "Main", "type": "Node2D", "script": "scripts/main.c", "children": [
+                box("Floor", "StaticBody2D", 10, 10), box("Ceiling", "StaticBody2D", -20, 15), box("Head", "Area2D", -9, 3),
+                body, {"name": "Text", "type": "Label"}]}}))
+        shown = self.play("""
+SCRIPT(Main) { int frames; };
+void _process(Node *self)
+{
+	Node *body = $("Body");
+	if (++me->frames == 4) { body->body.shape.y = 0; body->body.shape.height = 10; }
+	label_set_text($("Text"), "%d %d %d %d", test_move(body, 0, 0), test_move(body, 0, FX(1)), test_move(body, 0, -FX(6)),
+		$("Head")->area.count);
+}
+""", "SCRIPT(Other) { };\n")
+        self.assertIn('"1 1 1 1"', shown[2])
+        self.assertIn('"0 1 1 0"', shown[8])
+
+    def test_groups(self):
+        box = lambda name, groups: {"name": name, "type": "Area2D", "props": {"groups": groups}}
+        (self.folder / "scenes/main.scene").write_text(json.dumps({"root": {
+            "name": "Main", "type": "Node2D", "script": "scripts/main.c", "children": [
+                box("Area", ""), box("Plain", ""), box("Wall", "Solid, enemyCollider"), {"name": "Text", "type": "Label"}]}}))
+        text = """
+SCRIPT(Main) { int frames; };
+void _process(Node *self)
+{
+	Node *wall = area_touching($("Area"), GROUP_ENEMYCOLLIDER);
+	label_set_text($("Text"), "%d %d %d %d", wall == $("Wall"), is_in_group($("Wall"), GROUP_SOLID),
+		is_in_group($("Plain"), GROUP_SOLID), is_in_group(NULL, GROUP_SOLID));
+	if (++me->frames == 5) { remove_from_group($("Wall"), GROUP_ENEMYCOLLIDER); add_to_group($("Plain"), GROUP_SOLID); }
+}
+"""
+        shown = self.play(text)
+        self.assertIn('"1 1 0 0"', shown[3])
+        self.assertIn('"0 1 1 0"', shown[8])
+        log = []
+        (self.folder / "scripts/main.c").write_text('#include "project.h"\n' + text.replace("GROUP_SOLID", "GROUP_SOLDI"))
+        build.build(Project(self.folder), "host", log.append)
+        self.assertTrue(any("no node is in the group 'soldi'" in line for line in log), log)
+        scene = self.folder / "scenes/main.scene"
+        scene.write_text(scene.read_text().replace("Solid, enemy", "not one, "))
+        with self.assertRaisesRegex(ProjectError, "the group 'not one'"):
+            build.build(Project(self.folder), "host", log.append)
+
     CAMERA = """
 SCRIPT(Main) { EXPORT(Node *, target, NULL); EXPORT(bool, follow_x, true); EXPORT(bool, follow_y, false); };
 void _process(Node *self)

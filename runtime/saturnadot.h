@@ -173,6 +173,7 @@ typedef struct NodeDef {
 	const Script *script;
 	const ExportValue *exports;
 	uint8_t export_count;
+	uint32_t groups;		/* a bit each */
 } NodeDef;
 
 typedef struct ConnectionDef { uint16_t from, to; uint8_t signal; SignalFn fn; } ConnectionDef;
@@ -208,6 +209,7 @@ struct Node {
 	bool visible;			/* hides the children too */
 	uint8_t type;
 	uint8_t flags;
+	uint32_t groups;
 	const char *name;
 	Node *parent, *first_child, *last_child, *next;
 	const NodeDef *def;
@@ -228,6 +230,7 @@ struct Node {
 		struct {
 			fx velocity_x, velocity_y;		/* dots a frame */
 			bool on_floor, on_wall, on_ceiling;
+			struct { int16_t x, y, width, height; } shape;	/* the scene's, until a script changes it */
 		} body;
 		struct { Node *overlaps[SATURNADOT_MAX_OVERLAPS]; uint8_t count; bool monitoring; } area;
 		struct { uint16_t left; bool running; } timer;
@@ -254,6 +257,11 @@ fx global_y(const Node *node);
 void signal_connect(Node *source, int signal, Node *target, SignalFn fn);
 void signal_emit(Node *source, int signal, Node *other);
 
+/* Groups, a node's tags: project.h's GROUP_*. A NULL node is in none. */
+static inline bool is_in_group(const Node *node, int group) { return node != NULL && (node->groups >> group & 1); }
+static inline void add_to_group(Node *node, int group) { node->groups |= UINT32_C(1) << group; }
+static inline void remove_from_group(Node *node, int group) { node->groups &= ~(UINT32_C(1) << group); }
+
 /* Input: the actions are project.h's ACTION_*. */
 static inline bool is_action_pressed(int action) { return isActionDown(action); }
 static inline bool is_action_just_pressed(int action) { return isActionPressed(action); }
@@ -265,6 +273,8 @@ static inline int get_axis(int negative, int positive) { return isActionDown(pos
 void sprite_play(Node *sprite, const char *animation);	/* goes on if it is already playing */
 void sprite_stop(Node *sprite);
 void move_and_slide(Node *body);			/* moves by its velocity, stopped by solid tiles and StaticBody2D */
+bool test_move(Node *body, fx x, fx y);			/* would it touch something solid, moved by that? It stays where it is */
+Node *area_touching(const Node *area, int group);	/* the first of that group that an Area2D touches, or NULL */
 void timer_start(Node *timer, int frames);		/* 0: the scene's frames */
 void timer_stop(Node *timer);
 void label_set_text(Node *label, const char *format, ...) __attribute__((format(printf, 2, 3)));

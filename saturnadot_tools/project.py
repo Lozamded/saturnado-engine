@@ -131,6 +131,7 @@ class ScriptInfo:
         if len(self.exports) != len(re.findall(r"\bEXPORT\(", text)):
             raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, fx, bool or Node *, name, value);")
         self.signals = re.findall(r"\bSIGNAL\(\s*(\w+)\s*\)", text)
+        self.groups = sorted({g.lower() for g in re.findall(r"\bGROUP_(\w+)", text)})
         self.callbacks, self.functions, self.prototypes, self.defined = [], [], {}, set()
         node = ["Node", "*"]
         for before, name, inside in FUNCTION.findall(text):

@@ -10,6 +10,7 @@ POSITION = {
     "y": P("fixed", 0, "Dots from the parent"),
     "z_index": P("int", 0, "Larger is drawn over", min=-1000, max=1000),
     "visible": P("bool", True, "Hides the children too"),
+    "groups": P("str", "", "Tags, with commas between them: enemy, solid. A script asks is_in_group(node, GROUP_ENEMY)"),
 }
 SPRITE = {
     "texture": P("image", "", "A PNG: frames side by side, up to 15 colours (cheap) or 255"),
@@ -219,6 +220,11 @@ def picture_maps(node, width, height, line_scroll=True):
 def properties(type_name):
     """Every property of a type, the shared ones first."""
     return {**POSITION, **TYPES[type_name]}
+
+
+def groups(node):
+    """The names of a node's groups, small or capital letters being the same."""
+    return [name.strip().lower() for name in value(node, "groups").split(",") if name.strip()]
 
 
 def value(node, name):

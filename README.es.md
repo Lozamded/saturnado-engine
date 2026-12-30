@@ -300,6 +300,14 @@ Elige al jugador en **target**. Los límites siguen contando: una cámara en y 1
 Nodos: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
 StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Sus propiedades están en `saturnadot_tools/nodes.py`.
 
+CharacterBody2D, StaticBody2D y Area2D llevan su caja incluida: no hay que añadir un CollisionShape2D.
+
+Los **grupos** son etiquetas: escríbelos en **groups**, en el inspector del nodo, separados por comas (`enemy, boss`).
+Un Area2D en un grupo sirve para marcar un lugar que solo buscan algunos scripts, como dónde se dan la vuelta los enemigos.
+
+Para reutilizar una parte de una escena, haz clic derecho en su nodo en **Scene tree** y elige **Save as scene...**: pasa a un
+archivo de escena propio con todo lo que tiene debajo, y una instancia ocupa su lugar.
+
 ## Un script
 
 ```c
@@ -342,6 +350,10 @@ void _process(Node *self)       /* en cada fotograma */
 | `died.emit()`, `connect` | `emit(SIGNAL_DIED)`, `signal_connect(...)` |
 | `await get_tree().create_timer(2).timeout` | `after(self, 120, function)` |
 | `move_and_slide()`, `is_on_floor()` | `move_and_slide(self)`, `self->body.on_floor` |
+| `test_move(transform, motion)` | `test_move(self, x, y)` |
+| `$CollisionShape2D.shape.size.y = 18` | `self->body.shape.height = 18` (y `x`, `y`, `width`; solo en CharacterBody2D) |
+| `is_in_group("enemy")` | `is_in_group(node, GROUP_ENEMY)`, y también `add_to_group` y `remove_from_group` |
+| `area.get_overlapping_areas()` | `area->area.overlaps[i]` y `area->area.count`, o `area_touching(area, GROUP_ENEMY)`: el primero de un grupo, o NULL |
 | `clamp`, `lerp`, `move_toward`, `sign` | los mismos nombres |
 
 `me` funciona en cualquier función que tenga un `Node *self`. Las funciones de un script se pueden llamar desde los demás,
