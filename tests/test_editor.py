@@ -16,12 +16,12 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl 
 from PySide6.QtGui import (  # noqa: E402
     QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent)
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QMessageBox  # noqa: E402
-from saturnado_tools import fit, nodes  # noqa: E402
-from saturnado_tools.build import build  # noqa: E402
-from saturnado_tools.compiler import Compiler  # noqa: E402
-from saturnado_tools.editor import ResizeMap, Window  # noqa: E402
-from saturnado_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
-from saturnado_tools.project import Project, ProjectError, new_project  # noqa: E402
+from saturnadot_tools import fit, nodes  # noqa: E402
+from saturnadot_tools.build import build  # noqa: E402
+from saturnadot_tools.compiler import Compiler  # noqa: E402
+from saturnadot_tools.editor import ResizeMap, Window  # noqa: E402
+from saturnadot_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
+from saturnadot_tools.project import Project, ProjectError, new_project  # noqa: E402
 
 
 def mouse(view, kind, point, button=Qt.LeftButton, keys=Qt.NoModifier):
@@ -80,7 +80,7 @@ class Editor(unittest.TestCase):
             self.window.connect_(".", "body_exited", "Sprite", "anything")
 
     def test_a_new_script_compiles(self):
-        with mock.patch("saturnado_tools.editor.QInputDialog.getText", return_value=("space cat", True)):
+        with mock.patch("saturnadot_tools.editor.QInputDialog.getText", return_value=("space cat", True)):
             self.window.open("scenes/title.scene")
             self.window.select(self.find("Runner"))
             self.window.script_new()
@@ -403,7 +403,7 @@ class Editor(unittest.TestCase):
         self.assertEqual([tile for row in document.cells() for tile in row], list(range(columns * rows)))
         self.assertEqual(len(document.cells()), rows)
         document.set_prop("cells", [[1]])
-        with mock.patch("saturnado_tools.editor.QMessageBox.question", return_value=QMessageBox.No):
+        with mock.patch("saturnadot_tools.editor.QMessageBox.question", return_value=QMessageBox.No):
             self.window.map_from_picture()
         self.assertEqual(document.cells(), [[1]])
 
@@ -417,7 +417,7 @@ class Editor(unittest.TestCase):
         document.selected = ()
         document.add_type("Parallax2D")
         self.window.refresh()
-        with mock.patch("saturnado_tools.editor.QMessageBox.warning") as warning:
+        with mock.patch("saturnadot_tools.editor.QMessageBox.warning") as warning:
             self.window.fields["bands"].way.setCurrentText("horizontal")
             self.app.processEvents()
         self.assertIn("texture first", warning.call_args[0][2])
@@ -591,7 +591,7 @@ class Editor(unittest.TestCase):
         view.repaint()
         box = lambda: next(b for w, b in view.boxes if w == where)
         self.assertEqual(box().width(), 8)
-        with mock.patch("saturnado_tools.editor.QFileDialog.getOpenFileName",
+        with mock.patch("saturnadot_tools.editor.QFileDialog.getOpenFileName",
                         return_value=(str(self.folder.resolve() / "assets/tiles.png"), "")):
             self.window.file_choose("texture", "image")
         self.app.processEvents()
@@ -639,7 +639,7 @@ class Editor(unittest.TestCase):
         # One of another size is somebody else's.
         self.window.edit(document.undo)
         Image.new("RGB", (8, 8)).save(self.folder / "assets/far_128.png")
-        with mock.patch("saturnado_tools.editor.QMessageBox.warning") as warning:
+        with mock.patch("saturnadot_tools.editor.QMessageBox.warning") as warning:
             panel().fit_button.click()
             self.app.processEvents()
         self.assertIn("rename it first", warning.call_args[0][2])
@@ -727,7 +727,7 @@ class Editor(unittest.TestCase):
         self.assertIn('scripts/player.c has "Sprite"', self.window.log.toPlainText())
 
     def file_rename(self, path, name):
-        with mock.patch("saturnado_tools.editor.QInputDialog.getText", return_value=(name, True)):
+        with mock.patch("saturnadot_tools.editor.QInputDialog.getText", return_value=(name, True)):
             self.window.file_rename(path)
 
     def test_renamed_files_are_followed_everywhere(self):
@@ -769,10 +769,10 @@ class Editor(unittest.TestCase):
     # The Assets tab
 
     def typed(self, name):
-        return mock.patch("saturnado_tools.assets.QInputDialog.getText", return_value=(name, True))
+        return mock.patch("saturnadot_tools.assets.QInputDialog.getText", return_value=(name, True))
 
     def answer(self, button):
-        return mock.patch("saturnado_tools.assets.QMessageBox.question", return_value=button)
+        return mock.patch("saturnadot_tools.assets.QMessageBox.question", return_value=button)
 
     def trash(self):
         """In place of the system's: the files that went to it."""
@@ -781,7 +781,7 @@ class Editor(unittest.TestCase):
         def go(path):
             gone.append(path.name)
             path.rename(self.temporary / f"trash{len(gone)}")
-        patch = mock.patch("saturnado_tools.assets.trash", go)
+        patch = mock.patch("saturnadot_tools.assets.trash", go)
         patch.start()
         self.addCleanup(patch.stop)
         return gone
@@ -865,7 +865,7 @@ class Editor(unittest.TestCase):
         other = self.temporary / "other.png"
         Image.new("RGB", (16, 16)).save(other)
         self.window.select(self.find("Ground"))
-        with mock.patch("saturnado_tools.editor.QFileDialog.getOpenFileName", return_value=(str(other), "")):
+        with mock.patch("saturnadot_tools.editor.QFileDialog.getOpenFileName", return_value=(str(other), "")):
             self.window.file_choose("tileset", "image")
         self.assertEqual(self.window.document.node()["props"]["tileset"], "assets/other.png")
 
@@ -1122,7 +1122,7 @@ class Projects(unittest.TestCase):
         self.make("One")
         window = self.session.window
         new_project(self.folder / "bad", "Bad")
-        (self.folder / "bad/project.saturnado").write_text("{")
+        (self.folder / "bad/project.saturnadot").write_text("{")
         with self.assertRaises(ProjectError):
             self.session.open(self.folder / "bad")
         self.assertIs(self.session.window, window)
@@ -1133,7 +1133,7 @@ class Projects(unittest.TestCase):
         manager = self.session.window
         self.assertIsInstance(manager, Manager)
         manager.remove()
-        self.assertTrue((two / "project.saturnado").is_file())
+        self.assertTrue((two / "project.saturnadot").is_file())
         self.assertEqual(self.session.projects.folders, [one])
         shutil.rmtree(one)
         manager.fill()

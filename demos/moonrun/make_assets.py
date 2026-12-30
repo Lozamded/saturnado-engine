@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from saturnado_tools.project import scene_text
+from saturnadot_tools.project import scene_text
 
 def sheet(name, frames, w, h):
     image = Image.new("RGBA", (w * len(frames), h))

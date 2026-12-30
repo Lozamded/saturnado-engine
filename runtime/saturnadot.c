@@ -1,5 +1,5 @@
-/* Saturnado's runtime: the node tree, its frame, and what each type of node does. See saturnado.h. */
-#include "saturnado.h"
+/* Saturnadot's runtime: the node tree, its frame, and what each type of node does. See saturnadot.h. */
+#include "saturnadot.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -24,16 +24,16 @@ typedef struct Delay { Node *node; void (*fn)(Node *self); uint32_t frame; } Del
 typedef struct Box { int x, y, width, height; } Box;
 
 static const Project *_project;
-static Node _nodes[SATURNADO_MAX_NODES];
-static Connection _connections[SATURNADO_MAX_CONNECTIONS];
+static Node _nodes[SATURNADOT_MAX_NODES];
+static Connection _connections[SATURNADOT_MAX_CONNECTIONS];
 static int _connection_count;		/* past the last one used; a freed one has no fn */
-static DrawItem _items[SATURNADO_MAX_NODES];
+static DrawItem _items[SATURNADOT_MAX_NODES];
 static int _item_count;
 static Node *_root;
 static Node *_camera;
 static const PackedScene *_next_scene;
 static bool _free_queued;
-static Delay _delays[SATURNADO_MAX_DELAYS];
+static Delay _delays[SATURNADOT_MAX_DELAYS];
 static uint32_t _frame;
 static uint32_t _seed = 0x2F6E2B1;
 
@@ -49,30 +49,30 @@ static int _map_resource[GAME_TILE_MAPS_MAX];
 static int _map_count;
 
 void
-saturnado_panic(const char *what, const char *which)
+saturnadot_panic(const char *what, const char *which)
 {
 #ifdef __sh__
 	for (;;) {
 		clearBackground(COLOR_RGB(12, 0, 0));
-		drawText("SATURNADO STOPPED", 8, 8, COLOR_YELLOW);
+		drawText("SATURNADOT STOPPED", 8, 8, COLOR_YELLOW);
 		drawText(what, 8, 32, COLOR_WHITE);
 		drawText((which != NULL) ? which : "", 8, 48, COLOR_WHITE);
 		endFrame();
 	}
 #else
-	fprintf(stderr, "saturnado: %s: %s\n", what, (which != NULL) ? which : "");
+	fprintf(stderr, "saturnadot: %s: %s\n", what, (which != NULL) ? which : "");
 	exit(3);
 #endif
 }
 
 /* Assets. */
 
-/* On the PC the trace says which asset each load is, for the preview (saturnado_tools/preview.py). */
+/* On the PC the trace says which asset each load is, for the preview (saturnadot_tools/preview.py). */
 #ifdef __sh__
 #define NOTE(what, index)	((void)0)
 #else
 extern void host_trace(const char *format, ...);
-#define NOTE(what, index)	host_trace("saturnado " what " %d", (index))
+#define NOTE(what, index)	host_trace("saturnadot " what " %d", (index))
 #endif
 
 static const Sprite *
@@ -95,7 +95,7 @@ _tile_map(int resource)
 		}
 	}
 	if (_map_count == GAME_TILE_MAPS_MAX) {
-		saturnado_panic("More than 4 tile maps in a scene", NULL);
+		saturnadot_panic("More than 4 tile maps in a scene", NULL);
 	}
 	NOTE("map", resource);
 	_maps[_map_count] = loadTileMap(_project->tile_maps[resource].asset);
@@ -103,7 +103,7 @@ _tile_map(int resource)
 	return &_maps[_map_count++];
 }
 
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 static Sound _sounds[SOUNDS_MAX];
 static bool _sound_loaded[SOUNDS_MAX];
 
@@ -131,7 +131,7 @@ _assets_unload(void)
 		unloadTileMaps();
 		_map_count = 0;
 	}
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 	bool any = false;
 
 	for (int i = 0; i < SOUNDS_MAX; i++) {
@@ -161,13 +161,13 @@ _def_load(const NodeDef *def)
 			static const int still[GAME_LINE_SCROLL_LINES];
 
 			if (_tile_map(map->resource)->index >= LINE_MAPS) {
-				saturnado_panic("A Parallax2D with bands has to be one of the first two maps loaded", NULL);
+				saturnadot_panic("A Parallax2D with bands has to be one of the first two maps loaded", NULL);
 			}
 			setTileMapLineScroll(*_tile_map(map->resource), still);
 		}
 		break;
 	}
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 	case AUDIO_PLAYER:
 		_sound(((const AudioDef *)def->data)->sound);
 		break;
@@ -229,7 +229,7 @@ node_at(Node *from, const char *path)
 	Node * const node = get_node(from, path);
 
 	if (node == NULL) {
-		saturnado_panic("No node of this name:", path);
+		saturnadot_panic("No node of this name:", path);
 	}
 	return node;
 }
@@ -298,10 +298,10 @@ _node_new(const NodeDef *def, Node *parent)
 	static int next;
 	Node *node = NULL;
 
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const candidate = &_nodes[next];
 
-		if (++next == SATURNADO_MAX_NODES) {
+		if (++next == SATURNADOT_MAX_NODES) {
 			next = 0;
 		}
 		if (candidate->flags == 0) {
@@ -310,7 +310,7 @@ _node_new(const NodeDef *def, Node *parent)
 		}
 	}
 	if (node == NULL) {
-		saturnado_panic("Too many nodes (SATURNADO_MAX_NODES)", def->name);
+		saturnadot_panic("Too many nodes (SATURNADOT_MAX_NODES)", def->name);
 	}
 
 	memset(node, 0, sizeof(*node));
@@ -393,7 +393,7 @@ _node_new(const NodeDef *def, Node *parent)
 
 		node->state = calloc(1, (node->script->state_size > 0) ? node->script->state_size : 1);
 		if (node->state == NULL) {
-			saturnado_panic("No memory for a script's state", node->script->name);
+			saturnadot_panic("No memory for a script's state", node->script->name);
 		}
 		for (int i = 0; (exports != NULL) && (exports[i].name != NULL); i++) {
 			_export_set(node, &exports[i], exports[i].value);
@@ -411,7 +411,7 @@ _ready(Node *node)
 	for (Node *child = node->first_child; child != NULL; child = child->next) {
 		_ready(child);
 	}
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 	if ((node->type == AUDIO_PLAYER) && ((const AudioDef *)node->def->data)->autoplay) {
 		audio_play(node);
 	}
@@ -426,10 +426,10 @@ static Node *
 _instantiate(const PackedScene *scene, Node *parent)
 {
 	/* Only used before any script runs, so a spawn from a ready() can't walk over it. */
-	static Node *made[SATURNADO_MAX_NODES];
+	static Node *made[SATURNADOT_MAX_NODES];
 
-	if (scene->node_count > SATURNADO_MAX_NODES) {
-		saturnado_panic("A scene larger than SATURNADO_MAX_NODES", scene->nodes[0].name);
+	if (scene->node_count > SATURNADOT_MAX_NODES) {
+		saturnadot_panic("A scene larger than SATURNADOT_MAX_NODES", scene->nodes[0].name);
 	}
 	for (int i = 0; i < scene->node_count; i++) {
 		const NodeDef * const def = &scene->nodes[i];
@@ -470,20 +470,20 @@ spawn(Node *parent, const PackedScene *scene, fx x, fx y)
 void
 after(Node *node, int frames, void (*fn)(Node *self))
 {
-	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_DELAYS; i++) {
 		if (_delays[i].node == NULL) {
 			_delays[i] = (Delay){ .node = node, .fn = fn, .frame = _frame + (uint32_t)((frames > 0) ? frames : 1) };
 			return;
 		}
 	}
-	saturnado_panic("Too many after() waiting", node->name);
+	saturnadot_panic("Too many after() waiting", node->name);
 }
 
 /* One that a call adds is for a later frame, so where it lands in the table doesn't matter. */
 static void
 _delays_process(void)
 {
-	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_DELAYS; i++) {
 		const Delay delay = _delays[i];
 
 		if ((delay.node != NULL) && (delay.frame == _frame)) {
@@ -551,7 +551,7 @@ _free_flush(void)
 		if (_root != NULL) {
 			_mark_dying(_root, false);
 		}
-		for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+		for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 			Node * const node = &_nodes[i];
 
 			if ((node->flags & FLAG_FREE_QUEUED) && (node->script != NULL) && (node->script->exit != NULL)) {
@@ -567,7 +567,7 @@ _free_flush(void)
 	}
 
 	/* Nothing may point to them. */
-	for (int i = 0; i < SATURNADO_MAX_DELAYS; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_DELAYS; i++) {
 		if ((_delays[i].node != NULL) && (_delays[i].node->flags & FLAG_FREE_QUEUED)) {
 			_delays[i].node = NULL;
 		}
@@ -582,7 +582,7 @@ _free_flush(void)
 	while ((_connection_count > 0) && (_connections[_connection_count - 1].fn == NULL)) {
 		_connection_count--;
 	}
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if ((node->flags != FLAG_USED) || (node->type != AREA_2D)) {
@@ -596,7 +596,7 @@ _free_flush(void)
 			}
 		}
 	}
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if (!(node->flags & FLAG_FREE_QUEUED)) {
@@ -607,7 +607,7 @@ _free_flush(void)
 		}
 	}
 	/* No script keeps a node that it was given and is no more. */
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if ((node->flags == 0) || (node->script == NULL) || (node->script->exports == NULL)) {
@@ -623,7 +623,7 @@ _free_flush(void)
 			}
 		}
 	}
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if (node->flags & FLAG_FREE_QUEUED) {
@@ -650,8 +650,8 @@ signal_connect(Node *source, int signal, Node *target, SignalFn fn)
 	while ((i < _connection_count) && (_connections[i].fn != NULL)) {
 		i++;
 	}
-	if (i == SATURNADO_MAX_CONNECTIONS) {
-		saturnado_panic("Too many connections", source->name);
+	if (i == SATURNADOT_MAX_CONNECTIONS) {
+		saturnadot_panic("Too many connections", source->name);
 	}
 	if (i == _connection_count) {
 		_connection_count++;
@@ -693,7 +693,7 @@ sprite_play(Node *node, const char *name)
 		}
 		return;
 	}
-	saturnado_panic("sprite_play: no such animation", name);
+	saturnadot_panic("sprite_play: no such animation", name);
 }
 
 void
@@ -764,14 +764,14 @@ label_set_text(Node *node, const char *format, ...)
 	va_list args;
 
 	va_start(args, format);
-	vsnprintf(node->label.text, SATURNADO_LABEL_SIZE, format, args);
+	vsnprintf(node->label.text, SATURNADOT_LABEL_SIZE, format, args);
 	va_end(args);
 }
 
 void
 audio_play(Node *node)
 {
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 	const AudioDef * const def = node->def->data;
 
 	playSoundEx(_sound(def->sound), def->volume, 0, def->loop);
@@ -783,7 +783,7 @@ audio_play(Node *node)
 void
 audio_stop(Node *node)
 {
-#ifdef SATURNADO_SOUND
+#ifdef SATURNADOT_SOUND
 	stopSound(_sound(((const AudioDef *)node->def->data)->sound));
 #else
 	(void)node;
@@ -862,7 +862,7 @@ _map_blocks(const Node *node, const Box *box)
 }
 
 /* What can stop a body, gathered once for each move_and_slide. */
-static Node *_blockers[SATURNADO_MAX_NODES];
+static Node *_blockers[SATURNADOT_MAX_NODES];
 static int _blocker_count;
 
 static void
@@ -871,7 +871,7 @@ _blockers_find(const Node *body)
 	const uint8_t mask = ((const ShapeDef *)body->def->data)->mask;
 
 	_blocker_count = 0;
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if (node->flags != FLAG_USED) {
@@ -970,11 +970,11 @@ move_and_slide(Node *body)
 static void
 _areas_process(void)
 {
-	static Node *others[SATURNADO_MAX_NODES];
-	static Box boxes[SATURNADO_MAX_NODES];
+	static Node *others[SATURNADOT_MAX_NODES];
+	static Box boxes[SATURNADOT_MAX_NODES];
 	int count = 0;
 
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		Node * const node = &_nodes[i];
 
 		if ((node->flags == FLAG_USED) && ((node->type == AREA_2D) || (node->type == CHARACTER_BODY_2D))) {
@@ -1012,7 +1012,7 @@ _areas_process(void)
 				continue;
 			}
 			if (touch) {
-				if (area->area.count == SATURNADO_MAX_OVERLAPS) {
+				if (area->area.count == SATURNADOT_MAX_OVERLAPS) {
 					continue;	/* seen once another one leaves */
 				}
 				area->area.overlaps[area->area.count++] = other;
@@ -1060,7 +1060,7 @@ _map_limits(const CameraDef *def, int *left, int *top, int *right, int *bottom)
 	if (!def->limit_to_map) {
 		return;
 	}
-	for (int i = 0; i < SATURNADO_MAX_NODES; i++) {
+	for (int i = 0; i < SATURNADOT_MAX_NODES; i++) {
 		const Node * const node = &_nodes[i];
 
 		if ((node->flags != FLAG_USED) || (node->type != TILE_MAP)) {
@@ -1331,13 +1331,13 @@ _draw(void)
 }
 
 void
-saturnado_run(const Project *project)
+saturnadot_run(const Project *project)
 {
 	_project = project;
 	initGame();
 	clearBackground(project->background);
 	if ((project->texture_count > TEXTURES_MAX) || (project->sound_count > SOUNDS_MAX)) {
-		saturnado_panic("Too many textures or sounds", NULL);
+		saturnadot_panic("Too many textures or sounds", NULL);
 	}
 	for (int i = 0; i < project->action_count; i++) {
 		bindAction(i, 1, project->actions[i]);
@@ -1364,7 +1364,7 @@ saturnado_run(const Project *project)
 		if (_free_queued) {
 			_free_flush();
 			if (_root == NULL && _next_scene == NULL) {
-				saturnado_panic("The scene's root was freed", NULL);
+				saturnadot_panic("The scene's root was freed", NULL);
 			}
 		}
 		_draw();

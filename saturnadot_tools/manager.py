@@ -20,8 +20,8 @@ class ProjectList:
 
     def __init__(self, path=None):
         if path is None:
-            config = os.environ.get("SATURNADO_CONFIG") or Path(
-                QStandardPaths.writableLocation(QStandardPaths.GenericConfigLocation)) / "saturnado"
+            config = os.environ.get("SATURNADOT_CONFIG") or Path(
+                QStandardPaths.writableLocation(QStandardPaths.GenericConfigLocation)) / "saturnadot"
             path = Path(config) / "projects.json"
         self.path = Path(path)
         try:
@@ -30,7 +30,7 @@ class ProjectList:
             self.location = Path(data["location"])
         except (OSError, ValueError, KeyError, TypeError):    # the first time, or a damaged file: begin again
             self.folders = [ROOT / "demos/moonrun"] if (ROOT / "demos/moonrun" / PROJECT_FILE).is_file() else []
-            self.location = Path.home() / "Saturnado"
+            self.location = Path.home() / "Saturnadot"
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +115,7 @@ class Manager(QWidget):
     def __init__(self, session):
         super().__init__()
         self.session = session
-        self.setWindowTitle("Saturnado - Projects")
+        self.setWindowTitle("Saturnadot - Projects")
         self.resize(760, 460)
         self.list = QListWidget()
         self.list.setSpacing(3)
@@ -141,7 +141,7 @@ class Manager(QWidget):
         across.addWidget(self.list, 1)
         across.addLayout(side)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("<h2>Saturnado Engine</h2>"))
+        layout.addWidget(QLabel("<h2>Saturnadot Engine</h2>"))
         layout.addLayout(across)
         self.fill()
 
@@ -187,7 +187,7 @@ class Session:
         try:
             slot()
         except (ProjectError, OSError) as e:
-            QMessageBox.warning(parent, "Saturnado", str(e))
+            QMessageBox.warning(parent, "Saturnadot", str(e))
 
     def may_leave(self):
         return self.window is None or isinstance(self.window, Manager) or self.window.may_leave_project()

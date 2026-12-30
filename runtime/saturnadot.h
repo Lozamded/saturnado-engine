@@ -1,11 +1,11 @@
 /*
- * Saturnado: a node-tree 2D engine for the Sega Saturn, inspired by Godot, on Janus's libgame2d.
+ * Saturnadot: a node-tree 2D engine for the Sega Saturn, inspired by Godot, on Janus's libgame2d.
  *
  * A game is scenes (trees of nodes, compiled from .scene files to const tables) and scripts (C files whose
  * functions the engine calls: _ready, _process, _exit_tree). Numbers with a fraction are 16.16 fixed point: the SH-2 has no FPU.
  */
-#ifndef SATURNADO_H
-#define SATURNADO_H
+#ifndef SATURNADOT_H
+#define SATURNADOT_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -14,15 +14,15 @@
 #include <game2d.h>
 
 /* Limits. All memory but the scripts' state is static. */
-#ifndef SATURNADO_MAX_NODES
-#define SATURNADO_MAX_NODES	256
+#ifndef SATURNADOT_MAX_NODES
+#define SATURNADOT_MAX_NODES	256
 #endif
-#ifndef SATURNADO_MAX_CONNECTIONS
-#define SATURNADO_MAX_CONNECTIONS	128
+#ifndef SATURNADOT_MAX_CONNECTIONS
+#define SATURNADOT_MAX_CONNECTIONS	128
 #endif
-#define SATURNADO_MAX_DELAYS	32	/* after()s waiting */
-#define SATURNADO_MAX_OVERLAPS	8	/* what one Area2D tracks at once */
-#define SATURNADO_LABEL_SIZE	40	/* a Label's text, its end included */
+#define SATURNADOT_MAX_DELAYS	32	/* after()s waiting */
+#define SATURNADOT_MAX_OVERLAPS	8	/* what one Area2D tracks at once */
+#define SATURNADOT_LABEL_SIZE	40	/* a Label's text, its end included */
 
 /* Fixed point, 16.16. FX() is for constants (the compiler folds the double). */
 typedef int32_t fx;
@@ -54,7 +54,7 @@ enum {
 	SIGNAL_ANIMATION_FINISHED,	/* AnimatedSprite2D: other is the sprite */
 	SIGNAL_USER = 16
 };
-#define SIGNAL(name)		struct saturnado_signal_##name
+#define SIGNAL(name)		struct saturnadot_signal_##name
 
 /* self is the node the signal is connected to, other what the signal is about. */
 typedef void (*SignalFn)(Node *self, Node *other);
@@ -223,13 +223,13 @@ struct Node {
 			bool finished;
 		} sprite;
 		struct { fx x, y; bool current, placed; } camera;	/* x, y: the view's centre */
-		struct { char text[SATURNADO_LABEL_SIZE]; Color color; } label;
+		struct { char text[SATURNADOT_LABEL_SIZE]; Color color; } label;
 		struct { int16_t width, height; Color color; } rect;
 		struct {
 			fx velocity_x, velocity_y;		/* dots a frame */
 			bool on_floor, on_wall, on_ceiling;
 		} body;
-		struct { Node *overlaps[SATURNADO_MAX_OVERLAPS]; uint8_t count; bool monitoring; } area;
+		struct { Node *overlaps[SATURNADOT_MAX_OVERLAPS]; uint8_t count; bool monitoring; } area;
 		struct { uint16_t left; bool running; } timer;
 		/* Parallax2D, and each of its bands: its own movement a frame, and how far it has gone (16.16 too).
 		 * A map with all its bands counts frames in x: each band has gone its own way. */
@@ -275,8 +275,8 @@ void audio_stop(Node *player);
 int random_range(int from, int to);			/* both included */
 
 /* Stops the game with a message on the screen. */
-void saturnado_panic(const char *what, const char *which) __attribute__((noreturn));
+void saturnadot_panic(const char *what, const char *which) __attribute__((noreturn));
 
-void saturnado_run(const Project *project) __attribute__((noreturn));
+void saturnadot_run(const Project *project) __attribute__((noreturn));
 
 #endif

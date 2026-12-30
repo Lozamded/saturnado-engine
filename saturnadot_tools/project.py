@@ -1,4 +1,4 @@
-"""A project on disk: project.saturnado, its scenes, and what its scripts declare."""
+"""A project on disk: project.saturnadot, its scenes, and what its scripts declare."""
 import copy
 import json
 import re
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import nodes
 
-PROJECT_FILE = "project.saturnado"
+PROJECT_FILE = "project.saturnadot"
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 
 RESERVED = {"all", "clean", "help", "install", "test", "package", "edit_cache", "rebuild_cache", "game2d"}

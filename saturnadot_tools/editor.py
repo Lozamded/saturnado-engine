@@ -919,7 +919,7 @@ class Window(QMainWindow):
             raise ProjectError(f"The picture is {columns} x {rows} tiles, and a map has up to {MAP_SIDE_MAX} on a side")
         cells = [[row * columns + column for column in range(columns)] for row in range(rows)]
         if any(tile >= 0 for row in self.document.cells() for tile in row) and QMessageBox.question(
-                self, "Saturnado", f"Replace the tiles that {node['name']} has now?") != QMessageBox.Yes:
+                self, "Saturnadot", f"Replace the tiles that {node['name']} has now?") != QMessageBox.Yes:
             return
         self.edit(lambda: self.document.set_props({"cells": cells, "repeat_x": True, "repeat_y": True}))
 
@@ -951,7 +951,7 @@ class Window(QMainWindow):
         try:
             slot()
         except (ProjectError, OSError) as e:
-            QMessageBox.warning(self.tile_editor or self, "Saturnado", str(e))
+            QMessageBox.warning(self.tile_editor or self, "Saturnadot", str(e))
 
     # Projects
 
@@ -1050,7 +1050,7 @@ class Window(QMainWindow):
             self.name_commit()
         if self.document is None or not self.document.dirty:
             return True
-        answer = QMessageBox.question(self, "Saturnado", f"Save {self.document.path}?",
+        answer = QMessageBox.question(self, "Saturnadot", f"Save {self.document.path}?",
                                       QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
         if answer == QMessageBox.Save:
             self.save()
@@ -1093,7 +1093,7 @@ class Window(QMainWindow):
 
     def update_title(self):
         self.setWindowTitle(f"{'*' if self.document.dirty else ''}{self.document.path} - "
-                            f"{self.project.settings.get('title', self.project.name)} - Saturnado")
+                            f"{self.project.settings.get('title', self.project.name)} - Saturnadot")
 
     def tree_fill(self):
         self.filling = True
@@ -1572,7 +1572,7 @@ class Window(QMainWindow):
             bytes(self.process.readAllStandardOutput()).decode(errors="replace").rstrip()))
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.failed)
-        self.process.start(sys.executable, [str(ROOT / "saturnado.py"), command, str(self.project.folder)])
+        self.process.start(sys.executable, [str(ROOT / "saturnadot.py"), command, str(self.project.folder)])
 
     def disc_open(self):
         folder = disc_folder(self.project)

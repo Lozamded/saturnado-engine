@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Saturnado: a Godot-inspired 2D engine for the Sega Saturn."""
+"""Saturnadot: a Godot-inspired 2D engine for the Sega Saturn."""
 import argparse
 import sys
 from pathlib import Path
 
-from saturnado_tools import build
-from saturnado_tools.project import PROJECT_FILE, Project, ProjectError, new_project
+from saturnadot_tools import build
+from saturnadot_tools.project import PROJECT_FILE, Project, ProjectError, new_project
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="saturnado", description=__doc__)
+    parser = argparse.ArgumentParser(prog="saturnadot", description=__doc__)
     commands = parser.add_subparsers(dest="command")
     for name, text in (("new", "makes a project"), ("build", "builds the Saturn disc"),
                        ("run", "builds the disc and plays it in the emulator"),
@@ -26,7 +26,7 @@ def main():
         new_project(args.project)
         print(f"{args.project}: a new project")
     elif args.command in ("edit", None):    # with no command, the project manager
-        from saturnado_tools import manager
+        from saturnadot_tools import manager
         folder = getattr(args, "project", None)
         if folder is None and args.command == "edit" and Path(PROJECT_FILE).is_file():
             folder = "."
@@ -38,7 +38,7 @@ def main():
             lines = build.simulate(program, args.frames, args.input.read_text() if args.input else "")
             ends = [i for i, line in enumerate(lines) if line.startswith("endFrame")]
             if args.png:
-                from saturnado_tools import preview
+                from saturnadot_tools import preview
                 preview.frame_image(project, lines, args.frames).resize((960, 672), 0).save(args.png)
             print("\n".join(lines[ends[-2] + 1 if len(ends) > 1 else 0:]))
         else:

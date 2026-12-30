@@ -11,9 +11,9 @@ from .project import ProjectError, plain_text
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "runtime"
-JANUS = Path(os.environ.get("SATURNADO_JANUS", ROOT / ".tools/janus"))
+JANUS = Path(os.environ.get("SATURNADOT_JANUS", ROOT / ".tools/janus"))
 # The PC's side of libgame2d isn't in the 0.1.0 package: it is taken from saturn-fullset's sources.
-JANUS_SOURCE = Path(os.environ.get("SATURNADO_JANUS_SOURCE", ROOT.parent / "saturn-fullset"))
+JANUS_SOURCE = Path(os.environ.get("SATURNADOT_JANUS_SOURCE", ROOT.parent / "saturn-fullset"))
 
 SATURN = """cmake_minimum_required(VERSION 3.21)
 project({name} LANGUAGES C CXX ASM)
@@ -100,14 +100,14 @@ def build(project, target, log=print):
     def quote(path):
         return '"' + Path(path).as_posix() + '"'
 
-    sources = [RUNTIME / "saturnado.c", *compiler.sources]
+    sources = [RUNTIME / "saturnadot.c", *compiler.sources]
     text = (SATURN if target == "saturn" else HOST).format(
         name=name, title=disc_title(project), janus=JANUS_SOURCE.as_posix(),
         sources=" ".join(map(quote, sources)))
     text += f"target_include_directories({name} PRIVATE {quote(RUNTIME)} {quote(generated)})\n"
     text += f"target_compile_options({name} PRIVATE -Wall -Wextra)\n"
     if compiler.sounds:
-        text += f"target_compile_definitions({name} PRIVATE SATURNADO_SOUND)\n"
+        text += f"target_compile_definitions({name} PRIVATE SATURNADOT_SOUND)\n"
         if target == "saturn":
             text += f"saturn_add_sound_driver({name})\n"
     for path, options, symbol in compiler.assets:
@@ -147,10 +147,10 @@ def simulate(program, frames, inputs="", trace=None):
 
 def play(project, cue):
     """Opens the disc in chevoz's window. It needs a BIOS of the user's."""
-    bios = os.environ.get("SATURNADO_BIOS") or project.settings.get("bios") or default_bios()
+    bios = os.environ.get("SATURNADOT_BIOS") or project.settings.get("bios") or default_bios()
     if not bios or not Path(bios).expanduser().is_file():
         raise ProjectError("the emulator needs a Saturn BIOS dumped from your console: put it at "
-                           f"{ROOT / 'bios/saturn_bios.bin'}, or name it in SATURNADO_BIOS")
+                           f"{ROOT / 'bios/saturn_bios.bin'}, or name it in SATURNADOT_BIOS")
     config = project.folder / "build/work-files/emulator.ini"
     config.write_text(f"[bios]\ndefault = {Path(bios).expanduser().resolve()}\n")
     return subprocess.Popen([JANUS / "bin/janus", "run", "--window", "--config", config, "--disc", cue],

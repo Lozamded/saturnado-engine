@@ -1,4 +1,4 @@
-# Saturnado Engine
+# Saturnadot Engine
 
 [English](README.md) | **Español**
 
@@ -9,8 +9,8 @@ emulador y en una Saturn real con un SAROO.
 
 ## Iniciar el motor
 
-Estos pasos son para Linux en un PC de 64 bits, el único sistema en el que se ha probado Saturnado. Ejecuta todos los
-comandos desde esta carpeta, la que contiene `saturnado.py`. Para los demás, consulta
+Estos pasos son para Linux en un PC de 64 bits, el único sistema en el que se ha probado Saturnadot. Ejecuta todos los
+comandos desde esta carpeta, la que contiene `saturnadot.py`. Para los demás, consulta
 [macOS y Windows](#macos-y-windows).
 
 **1. Instala los programas necesarios** (Debian, Ubuntu y similares):
@@ -33,7 +33,7 @@ pip install -r requirements.txt
 **3. Inícialo:**
 
 ```
-python3 saturnado.py
+python3 saturnadot.py
 ```
 
 Esto abre el gestor de proyectos. La primera vez, la demo ya está en la lista: elígela y pulsa **Open** para verla en el
@@ -57,7 +57,7 @@ mv .tools/janus-0.1.0-linux-x64 .tools/janus
 **2. Compila el disco:** pulsa **F7** en el editor con la demo abierta, o ejecuta:
 
 ```
-python3 saturnado.py build demos/moonrun
+python3 saturnadot.py build demos/moonrun
 ```
 
 El disco terminado queda en `demos/moonrun/build/moonrun/`: `moonrun.cue` y `moonrun.iso`. Mantén los dos archivos juntos.
@@ -78,7 +78,7 @@ curl -L -o .tools/janus.tar.xz https://github.com/cheviman/saturn-fullset/releas
 echo "b7b660d6653fb291ed34ff8658450a8df6fbadb5a0c16b853660a5573e3dbfe6  .tools/janus.tar.xz" | shasum -a 256 -c
 tar -xf .tools/janus.tar.xz -C .tools
 mv .tools/janus-0.1.0-macos-universal .tools/janus
-.venv/bin/python saturnado.py
+.venv/bin/python saturnadot.py
 ```
 
 **Windows** (sin probar todavía; en PowerShell)
@@ -91,7 +91,7 @@ curl.exe -L -o .tools\janus.zip https://github.com/cheviman/saturn-fullset/relea
 Get-FileHash .tools\janus.zip
 Expand-Archive .tools\janus.zip .tools
 Rename-Item .tools\janus-0.1.0-windows-x64 janus
-.venv\Scripts\python saturnado.py
+.venv\Scripts\python saturnadot.py
 ```
 
 `Get-FileHash` debe mostrar `2b1982cbd16d84ea8f746860a23c4865da630488489f33d060d821b3dc391e81`. `sim` y las pruebas del motor son solo para Linux.
@@ -104,10 +104,10 @@ tarjeta SD, de modo que la tarjeta tenga `ISO/moonrun/moonrun.cue` e `ISO/moonru
 **En tu propio emulador.** Abre `demos/moonrun/build/moonrun/moonrun.cue`.
 
 **En el emulador incluido con Janus.** Pon una BIOS extraída de tu propia Saturn en `bios/saturn_bios.bin`, o indica la
-ruta del archivo en `SATURNADO_BIOS`, y luego ejecuta:
+ruta del archivo en `SATURNADOT_BIOS`, y luego ejecuta:
 
 ```
-python3 saturnado.py run demos/moonrun
+python3 saturnadot.py run demos/moonrun
 ```
 
 **Controles de Moon Run:** izquierda y derecha para caminar, A, B o C para saltar, Start para empezar.
@@ -121,19 +121,19 @@ disco y **F5** lo compila y lo ejecuta. El menú **Project** del editor crea pro
 Lo mismo desde la línea de comandos:
 
 ```
-python3 saturnado.py new mijuego      # un proyecto vacío
-python3 saturnado.py edit mijuego     # lo abre en el editor
-python3 saturnado.py build mijuego    # el disco, en mijuego/build/mijuego/
+python3 saturnadot.py new mijuego      # un proyecto vacío
+python3 saturnadot.py edit mijuego     # lo abre en el editor
+python3 saturnadot.py build mijuego    # el disco, en mijuego/build/mijuego/
 ```
 
 ## Probar la lógica en el PC (opcional)
 
 `sim` ejecuta la lógica del juego sin emulador ni BIOS, y puede dibujar el último fotograma. Necesita el código fuente de
-Janus junto a esta carpeta, o su ruta en `SATURNADO_JANUS_SOURCE`:
+Janus junto a esta carpeta, o su ruta en `SATURNADOT_JANUS_SOURCE`:
 
 ```
 git clone https://github.com/cheviman/saturn-fullset ../saturn-fullset
-python3 saturnado.py sim demos/moonrun --frames 90 --png frame.png
+python3 saturnadot.py sim demos/moonrun --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # las pruebas del propio motor
 ```
 
@@ -292,13 +292,13 @@ Elige al jugador en **target**. Los límites siguen contando: una cámara en y 1
 
 | | |
 |---|---|
-| `project.saturnado` | nombre, escena principal, color de fondo y acciones de entrada |
+| `project.saturnadot` | nombre, escena principal, color de fondo y acciones de entrada |
 | `scenes/*.scene` | JSON: un árbol de nodos y sus conexiones de señales. Un nodo puede ser una instancia (`instance`) de otra escena |
 | `scripts/*.c` | cada uno con un solo `SCRIPT(Nombre)`; se compilan todos |
 | `assets/` | PNG y WAV |
 
 Nodos: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Sus propiedades están en `saturnado_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Sus propiedades están en `saturnadot_tools/nodes.py`.
 
 ## Un script
 

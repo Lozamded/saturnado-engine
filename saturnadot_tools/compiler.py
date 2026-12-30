@@ -413,8 +413,8 @@ class Compiler:
         if len(actions) > 32:
             raise ProjectError("more than 32 input actions")
 
-        header = ["/* Written by Saturnado from the project: don't edit. */", "#ifndef PROJECT_H", "#define PROJECT_H",
-                  "#include <saturnado.h>", ""]
+        header = ["/* Written by Saturnadot from the project: don't edit. */", "#ifndef PROJECT_H", "#define PROJECT_H",
+                  "#include <saturnadot.h>", ""]
         if actions:
             header.append("enum { " + ", ".join(f"ACTION_{a.upper()}" for a in actions) + " };")
         if self.custom_signals:
@@ -423,7 +423,7 @@ class Compiler:
         header += [f"extern const PackedScene scene_{s};" for s in symbols] + ["", "#endif", ""]
         write_if_changed(self.out / "project.h", "\n".join(header))
 
-        code = ["/* Written by Saturnado from the project: don't edit. */", '#include "project.h"', ""]
+        code = ["/* Written by Saturnadot from the project: don't edit. */", '#include "project.h"', ""]
         code += [f'#include "{t["name"]}.h"' for t in self.texture_info]
         code += [f'#include "{m["name"]}.h"' for m in self.map_info]
         sound_names = [f"snd{i}_{symbol(p)}" for p, i in self.sounds.items()]
@@ -460,7 +460,7 @@ class Compiler:
             f"\t&scene_{symbol(settings['main_scene'])}, {textures}, {maps}, {sounds}, {buttons},",
             f"\t{len(self.texture_info)}, {len(self.map_info)}, {len(sound_names)}, {len(actions)},",
             f"\t{c_color(settings.get('background', [0, 0, 0]))}", "};", "",
-            "int", "main(void)", "{", "\tsaturnado_run(&project);", "}", ""]
+            "int", "main(void)", "{", "\tsaturnadot_run(&project);", "}", ""]
         write_if_changed(self.out / "project.c", "\n".join(code))
 
         self.sources = [self.out / "project.c", *(self.script(p, i) for p, i in self.project.scripts.items())]
@@ -490,7 +490,7 @@ class Compiler:
     def script(self, path, info):
         """The file that is compiled for a script: it, between what its macros need and its table."""
         name = info.name
-        lines = [f"/* Written by Saturnado for {path}: don't edit. */", '#include "project.h"',
+        lines = [f"/* Written by Saturnadot for {path}: don't edit. */", '#include "project.h"',
                  '#pragma GCC diagnostic ignored "-Wunused-parameter"', "", "/* The other scripts' functions. */"]
         lines += [prototype for other in self.project.scripts.values() if other is not info
                   for function, prototype in other.prototypes.items() if function not in info.defined]

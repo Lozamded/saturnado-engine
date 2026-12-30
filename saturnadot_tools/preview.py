@@ -23,7 +23,7 @@ def frame_image(project, lines, frame):
     sprites, maps, front, lines_of, pending, calls = {}, {}, set(), {}, None, []
     for line in lines:
         word = line.split(" ", 1)[0]
-        if word == "saturnado":
+        if word == "saturnadot":
             pending = int(line.split()[2])
         elif word == "loadSprite":
             sprites[re.match(r"loadSprite (\d+)", line)[1]] = assets["textures"][pending]

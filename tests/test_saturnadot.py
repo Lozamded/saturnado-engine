@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from PIL import Image
 
-from saturnado_tools import build, nodes, preview  # noqa: E402
-from saturnado_tools.compiler import Compiler  # noqa: E402
-from saturnado_tools.project import Project, ProjectError, new_project, scene_text  # noqa: E402
+from saturnadot_tools import build, nodes, preview  # noqa: E402
+from saturnadot_tools.compiler import Compiler  # noqa: E402
+from saturnadot_tools.project import Project, ProjectError, new_project, scene_text  # noqa: E402
 
 
 def quiet(_):
@@ -464,7 +464,7 @@ class Scripts(unittest.TestCase):
     def test_helpers(self):
         shown = self.play("""
 SCRIPT(Main) { EXPORT(int, start, -(2 + 1)); EXPORT(fx, half, 0.5); int calls; };
-static void never(Node *self) { saturnado_panic("called after it was freed", NULL); }
+static void never(Node *self) { saturnadot_panic("called after it was freed", NULL); }
 static void later(Node *self) { if (++me->calls < 3) after(self, 2, later); label_set_text($("Hello"), "CALLS %d", me->calls); }
 void _ready(Node *self)
 {
