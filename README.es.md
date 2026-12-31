@@ -31,6 +31,8 @@ pip install -r requirements.txt
 > **Nota:** algunos sistemas no lo necesitan. Debian, Ubuntu y similares tienen sus propios paquetes, así que en ellos
 > puedes saltarte este paso y ejecutar `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets`.
 
+Para importar MP3, OGG y otros sonidos, instala también FFmpeg: `sudo apt install ffmpeg`. Lo demás funciona sin él.
+
 **3. Inícialo:**
 
 ```
@@ -180,7 +182,7 @@ Es una copia: los cambios posteriores en una no llegan a la otra. Para eso, usa 
 
 ## Gestionar los assets
 
-La pestaña **Assets** tiene las imágenes (PNG) y los sonidos (WAV) del proyecto. Elige uno para ver su tamaño, sus colores y qué
+La pestaña **Assets** tiene las imágenes (PNG) y los sonidos (WAV; [los demás se convierten](#importar-sonidos)) del proyecto. Elige uno para ver su tamaño, sus colores y qué
 nodos lo usan.
 
 - **Añadir archivos**: pulsa **Import...**, o suéltalos en la lista desde el gestor de archivos. Se copian al proyecto.
@@ -191,6 +193,20 @@ nodos lo usan.
 
 Las escenas siguen lo que renombres o muevas aquí, también las carpetas. Si los mueves con el gestor de archivos, las
 escenas los pierden, y la pestaña dice cuáles: **Find them** los busca por su nombre en las otras carpetas, y las escenas usan esos.
+
+## Importar sonidos
+
+**Sound > Import sounds...** toma archivos MP3, OGG, WAV, FLAC y otros del PC y los convierte en lo que la Saturn reproduce: un
+WAV mono. Tus archivos quedan como están. Necesita FFmpeg.
+
+1. Elige uno o más archivos. La ventana muestra la forma de cada uno y, en gris, lo que queda fuera.
+2. Indica dónde empieza y acaba, su fundido final (**Fade out**) y su calidad (**Quality**). **Listen** lo reproduce como quedará.
+3. Mira su tamaño: todos los sonidos de una escena comparten unos 500 KB. Son 11 segundos a 22 050 Hz y 16 bits, o 45 con la
+   calidad más baja, así que una canción entera no cabe.
+4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer.
+
+La misma ventana se abre al soltar un archivo así en la pestaña **Assets**. Un WAV que la Saturn ya reproduce se copia sin
+preguntar. Para cortar o reducir un sonido del proyecto, elígelo ahí y usa **Sound > Convert the sound chosen...**
 
 ## Renombrar archivos
 

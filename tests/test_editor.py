@@ -1,10 +1,13 @@
 """The editor, driven with no screen."""
 import json
+import math
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
+import wave
 from unittest import mock
 from pathlib import Path
 
@@ -17,7 +20,7 @@ from PySide6.QtGui import (  # noqa: E402
     QColor, QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QWheelEvent)
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
-from saturnadot_tools import fit, nodes  # noqa: E402
+from saturnadot_tools import fit, icons, nodes, sounds  # noqa: E402
 from saturnadot_tools.build import build  # noqa: E402
 from saturnadot_tools.compiler import Compiler  # noqa: E402
 from saturnadot_tools.editor import ResizeMap, Window  # noqa: E402
@@ -820,7 +823,7 @@ class Editor(unittest.TestCase):
     def test_the_menus_have_everything_and_the_tile_tools_come_with_a_map(self):
         window = self.window
         menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
-        self.assertEqual(list(menus), ["Scene", "Edit", "Project", "Build", "View"])
+        self.assertEqual(list(menus), ["Scene", "Edit", "Project", "Sound", "Build", "View"])
         keys = [a.shortcut().toString() for m in menus.values() for a in m.actions() if not a.shortcut().isEmpty()]
         self.assertEqual(sorted(keys), sorted(["Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+C", "Ctrl+V", "Ctrl+D", "F2", "Del",
                                                "Ctrl+Up", "Ctrl+Down", "F5", "F7"]))
@@ -850,6 +853,20 @@ class Editor(unittest.TestCase):
         self.assertTrue(window.run_bar.isVisible())
         self.assertGreater(window.run_bar.mapTo(window, QPoint(0, 0)).x(), window.width() // 2)
         self.assertLessEqual(window.run_bar.geometry().bottom(), window.menuBar().height())
+
+    def test_every_node_and_button_has_its_icon(self):
+        self.assertEqual(set(icons.NODES), set(nodes.TYPES))
+        seen = set()
+        for name in (*icons.NODES, *icons.OTHERS):
+            picture = icons.icon(name).pixmap(16, 16).toImage()
+            dots = tuple(picture.pixel(x, y) for x in range(picture.width()) for y in range(picture.height()))
+            self.assertGreater(sum(dot >> 24 > 100 for dot in dots), 10, name)
+            seen.add(dots)
+        self.assertEqual(len(seen), len(icons.NODES) + len(icons.OTHERS))      # each its own
+        self.assertFalse(self.window.tree.topLevelItem(0).icon(0).isNull())
+        self.window.add_menu_fill()
+        for menu in (self.window.add_menu, *(a.menu() for a in self.window.menuBar().actions()[:2])):
+            self.assertFalse([a.text() for a in menu.actions() if not a.isSeparator() and a.icon().isNull()])
 
     def test_the_view_turns_and_scales_a_sprite(self):
         window = self.window
@@ -1168,6 +1185,111 @@ class Editor(unittest.TestCase):
         with mock.patch("saturnadot_tools.editor.QFileDialog.getOpenFileName", return_value=(str(other), "")):
             self.window.file_choose("tileset", "image")
         self.assertEqual(self.window.document.node()["props"]["tileset"], "assets/other.png")
+
+    def wav(self, name, *parts, rate=44100, channels=2):
+        """A WAV of the PC: parts are (seconds, how loud)."""
+        path = self.temporary / name
+        with wave.open(str(path), "wb") as sound:
+            sound.setnchannels(channels)
+            sound.setsampwidth(2)
+            sound.setframerate(rate)
+            for seconds, loud in parts:
+                dots = [round(loud * math.sin(i / 16)) for i in range(int(seconds * rate)) for _ in range(channels)]
+                sound.writeframes(struct.pack(f"<{len(dots)}h", *dots))
+        return path
+
+    def read(self, path):
+        with wave.open(str(path)) as sound:
+            size, frames = sound.getsampwidth(), sound.readframes(sound.getnframes())
+            dots = [b - 128 for b in frames] if size == 1 else struct.unpack(f"<{len(frames) // 2}h", frames)
+            return sound.getframerate(), size * 8, sound.getnchannels(), dots
+
+    def in_dialog(self, do):
+        """What to do in the next dialog of sounds; its errors come out in the test."""
+        errors = []
+
+        def go():
+            shown = self.app.activeModalWidget()
+            try:
+                self.assertIsInstance(shown, sounds.SoundImport)
+                do(shown)
+            except BaseException as e:
+                errors.append(e)
+                shown.reject()
+        QTimer.singleShot(0, go)
+        return errors
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg isn't installed")
+    def test_sounds_of_the_pc_are_converted(self):
+        assets, gone = self.window.assets, self.trash()
+        # One that the Saturn plays as it is goes in with no question.
+        ready = self.wav("ready.wav", (.1, 9000), rate=22050, channels=1)
+        self.assertEqual(assets.add([ready], "assets"), ["assets/ready.wav"])
+        self.assertEqual((self.folder / "assets/ready.wav").read_bytes(), ready.read_bytes())
+        # The others are converted, from the menu, dropped or in a property.
+        hit = self.wav("big hit.wav", (.5, 0), (.2, 9000), (.3, 0))
+        original = hit.read_bytes()
+        song = self.temporary / "song.ogg"
+        sounds.ffmpeg("-i", self.wav("song.wav", (20, 9000), channels=1), "-c:a", "flac", "-f", "ogg", song)
+
+        def both(shown):
+            ok = shown.buttons.button(QDialogButtonBox.Ok)
+            self.assertAlmostEqual(shown.sounds[0].size() / 2 / 22050, .21, delta=.01)
+            self.assertIn("To change first: song.ogg", shown.note.text())
+            self.assertFalse(ok.isEnabled())
+            shown.files.setCurrentRow(1)
+            self.assertIn("11 seconds at most", shown.note.text())
+            shown.end.setValue(5)
+            shown.quality.setCurrentIndex(3)
+            shown.name.setText("big_hit")
+            self.assertIn("Two of them", shown.note.text())
+            shown.name.setText("theme")
+            self.assertTrue(ok.isEnabled())
+            shown.accept()
+        errors = self.in_dialog(both)
+        with mock.patch("saturnadot_tools.assets.QFileDialog.getOpenFileNames", return_value=([str(hit), str(song)], "")):
+            assets.sound_choose()
+        self.assertEqual(errors, [])
+        self.assertEqual(hit.read_bytes(), original)
+        rate, bits, channels, dots = self.read(self.folder / "assets/big_hit.wav")
+        self.assertEqual((rate, bits, channels), (22050, 16, 1))
+        self.assertAlmostEqual(len(dots) / rate, .21, delta=.01)
+        self.assertAlmostEqual(max(dots), sounds.LOUD, delta=1500)
+        self.assertLess(abs(dots[0]) + abs(dots[-1]), 200)
+        rate, bits, channels, dots = self.read(self.folder / "assets/theme.wav")
+        self.assertEqual((rate, bits, channels), (11025, 8, 1))
+        self.assertAlmostEqual(len(dots) / rate, 5, delta=.02)
+        self.assertGreater(max(dots), 100)
+        # One of the project, made smaller: the old one goes to the trash.
+        assets.select("assets/big_hit.wav")
+
+        def smaller(shown):
+            shown.quality.setCurrentIndex(2)
+            shown.accept()
+        errors = self.in_dialog(smaller)
+        with self.answer(QMessageBox.Yes):
+            assets.sound_again()
+        self.assertEqual((errors, gone), ([], ["big_hit.wav"]))
+        self.assertEqual(self.read(self.folder / "assets/big_hit.wav")[:3], (22050, 8, 1))
+        # Cancelled, nothing goes in.
+        errors = self.in_dialog(lambda shown: shown.reject())
+        self.assertEqual((assets.add([self.wav("no.wav", (.1, 9000))], "assets"), errors), ([], []))
+        self.assertFalse((self.folder / "assets/no.wav").exists())
+        # A property's file is converted too.
+        self.window.open("scenes/player.scene")
+        self.window.select(self.find("JumpSound"))
+        errors = self.in_dialog(lambda shown: shown.accept())
+        with mock.patch("saturnadot_tools.editor.QFileDialog.getOpenFileName", return_value=(str(self.wav("hop.wav", (.1, 9000))), "")):
+            self.window.file_choose("sound", "wav")
+        self.assertEqual(errors, [])
+        self.assertEqual(self.window.document.node()["props"]["sound"], "assets/hop.wav")
+        broken = self.temporary / "broken.mp3"
+        broken.write_text("not a sound")
+        with self.assertRaisesRegex(ProjectError, "can't be read as sounds:\nbroken.mp3"):
+            assets.add([broken], "assets")
+        with mock.patch("saturnadot_tools.sounds.shutil.which", return_value=None):
+            with self.assertRaisesRegex(ProjectError, "apt install ffmpeg"):
+                assets.add([hit], "assets")
 
     def test_an_asset_deleted_tells_who_uses_it(self):
         window, assets, gone = self.window, self.window.assets, self.trash()

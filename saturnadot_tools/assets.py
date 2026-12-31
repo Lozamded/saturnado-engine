@@ -1,5 +1,6 @@
 """The Assets tab: the pictures and sounds of the project, in their folders. What moves here, the scenes follow."""
 import shutil
+import tempfile
 import wave
 from pathlib import Path
 
@@ -7,9 +8,10 @@ from PIL import Image
 from PySide6.QtCore import QEvent, QFile, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from . import sounds
 from .compiler import Compiler
 from .project import ASSET_KINDS, ProjectError, file_name, scene_files
 
@@ -111,7 +113,7 @@ class Assets(QWidget):
         self.filter = QLineEdit(placeholderText="Find...", clearButtonEnabled=True)
         self.filter.textChanged.connect(self.filter_apply)
         self.import_button, self.folder_button = QPushButton("Import..."), QPushButton("New folder")
-        self.import_button.setToolTip("Copies pictures (PNG) and sounds (WAV) into the project")
+        self.import_button.setToolTip("Copies pictures (PNG) and sounds into the project. The sounds the Saturn can't play as they are, it converts")
         self.import_button.clicked.connect(lambda: window.guard(self.import_choose))
         self.folder_button.clicked.connect(lambda: window.guard(self.folder_new))
         self.details = QLabel(wordWrap=True, textInteractionFlags=Qt.TextSelectableByMouse)
@@ -332,22 +334,55 @@ class Assets(QWidget):
             self.select(path)
 
     def import_choose(self, folder=None):
-        files, _ = QFileDialog.getOpenFileNames(self, "Import", "", "Pictures and sounds (*.png *.wav *.PNG *.WAV)")
+        files, _ = QFileDialog.getOpenFileNames(self, "Import", "", "Pictures and sounds (*.png *.PNG " + sounds.FILTER.split("(")[1])
         if files:
             self.add(files, folder or self.folder())
 
-    def add(self, files, folder):
-        """Copies of these go in; the paths they have there."""
+    def add(self, files, folder, convert=False):
+        """Copies of these go in; the paths they have there. The sounds that the Saturn can't play as they are, or with convert
+        all of them, are made into others first."""
         self.window_.files_free()
+        files = [Path(file) for file in files]
+        change = [file for file in files if file.suffix.lower() in sounds.KINDS and file.is_file() and
+                  (convert or not sounds.fits(file))]
+        if not change:
+            return self.put(files, folder)
+        again = [file.resolve() for file in change]
+        others = [self.full(path) for path in self.window_.project.asset_paths() if path.lower().endswith(".wav")]
+        used = sum(sounds.file_memory(file) for file in others if file.resolve() not in again)
+        dialog = sounds.SoundImport(change, used, self.window_)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return []
+            with tempfile.TemporaryDirectory() as made:
+                return self.put([file for file in files if file not in change] + dialog.write(made), folder, made)
+        finally:
+            dialog.deleteLater()
+
+    def sound_choose(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Import sounds", "", sounds.FILTER)
+        if files:
+            self.window_.files.setCurrentWidget(self)
+            self.add(files, self.folder(), convert=True)
+
+    def sound_again(self):
+        path = self.current()
+        if path is None or not path.lower().endswith(".wav"):
+            raise ProjectError("Choose a sound in the Assets tab first")
+        self.add([self.full(path)], self.folder(), convert=True)
+
+    def put(self, files, folder, made=None):
+        """made: the folder of those just converted."""
         added, left = [], []
-        for source in map(Path, files):
+        for source in files:
             if source.suffix.lower() not in ASSET_KINDS or not source.is_file():
                 left.append(source.name)
                 continue
             path = f"{folder}/{file_name(source.stem)}{source.suffix.lower()}"
             target = self.full(path)
             if target.exists() and not target.samefile(source):
-                if QMessageBox.question(self, "Import", f"{path} exists already. Replace it with {source}?\n\n"
+                if QMessageBox.question(self, "Import", f"{path} exists already. Replace it with "
+                                        f"{'the one just converted' if made and source.is_relative_to(made) else source}?\n\n"
                                         "What uses it will have the new one, and the old one goes to the trash."
                                         ) != QMessageBox.Yes:
                     continue
@@ -358,7 +393,7 @@ class Assets(QWidget):
         if added:
             self.done(f"In the project now: {', '.join(added)}", added[-1])
         if left:
-            raise ProjectError(f"Left out: {', '.join(left)}. The Saturn's assets here are PNG pictures and WAV sounds")
+            raise ProjectError(f"Left out: {', '.join(left)}. They aren't PNG pictures, nor sounds")
         return added
 
     def folder_new(self, folder=None):

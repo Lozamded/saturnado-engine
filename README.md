@@ -30,6 +30,8 @@ pip install -r requirements.txt
 > **Note:** some systems don't need it. Debian, Ubuntu and similar have these packages of their own, so there you can skip
 > this step and run `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets` instead.
 
+To import MP3, OGG and other sounds, install FFmpeg too: `sudo apt install ffmpeg`. The rest works without it.
+
 **3. Start it:**
 
 ```
@@ -179,7 +181,7 @@ It is a copy: later changes to one don't reach the other. For that, use **Save a
 
 ## Manage the assets
 
-The **Assets** tab has the project's pictures (PNG) and sounds (WAV). Choose one to see its size, its colours and which nodes use it.
+The **Assets** tab has the project's pictures (PNG) and sounds (WAV; [others are converted](#import-sounds)). Choose one to see its size, its colours and which nodes use it.
 
 - **Add files**: press **Import...**, or drop them on the list from the file manager. They are copied into the project.
 - **Folders**: **New folder** makes one. Drag a file to it, or right click the file and choose **Move to**.
@@ -189,6 +191,20 @@ The **Assets** tab has the project's pictures (PNG) and sounds (WAV). Choose one
 
 What is renamed or moved here, folders too, the scenes follow. If you move files with the file manager instead, the scenes
 lose them, and the tab says which: **Find them** looks for them by name in the other folders, and the scenes use those.
+
+## Import sounds
+
+**Sound > Import sounds...** takes MP3, OGG, WAV, FLAC and other files from the PC and makes them into what the Saturn plays:
+a mono WAV. Your files stay as they are. It needs FFmpeg.
+
+1. Choose one or more files. The window shows each one's shape, and in grey what is left out.
+2. Set where it starts and ends, its fade out and its quality. **Listen** plays it as it will be.
+3. Look at its size: all the sounds of a scene share about 500 KB. That is 11 seconds at 22,050 Hz and 16 bits, or 45 at the
+   smallest quality, so a whole song doesn't fit.
+4. Press **Import**, and choose it in an AudioPlayer's **sound**.
+
+The same window opens when you drop such a file on the **Assets** tab. A WAV that the Saturn plays as it is gets copied with no
+question. To cut or shrink a sound of the project, choose it there and use **Sound > Convert the sound chosen...**
 
 ## Rename files
 

@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QProcess, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPointF, QProcess, QRect, QRectF, QSize, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPen, QPixmap, \
     QTransform
 from PySide6.QtWidgets import (
@@ -17,11 +17,13 @@ from .assets import Assets
 from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
+from .icons import icon
 from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scene_renamed
 from .project_settings import ProjectSettings, qcolor
 from .scene_tree import SceneTree
 from .sprite_frames import SpriteFrames
+from .sounds import FILTER as SOUND_FILES, fits as sound_fits
 from .tiles import Palette, PaletteView, pattern, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -752,6 +754,8 @@ class Window(QMainWindow):
         self.scripts.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scripts.customContextMenuRequested.connect(self.scripts_menu)
         self.files.addTab(self.scripts, "Scripts")
+        for files in (self.scenes, self.scripts):
+            files.setIconSize(QSize(16, 16))
         self.assets = Assets(self)
         self.files.addTab(self.assets, "Assets")
         self.files.currentChanged.connect(self.files_fill)
@@ -802,8 +806,8 @@ class Window(QMainWindow):
         bar = self.menuBar()
         bar.setNativeMenuBar(False)         # a desktop's own menu bar has no place for Run
 
-        def action(menu, text, slot, key=None, tip=None):
-            made = QAction(text, self)
+        def action(menu, picture, text, slot, key=None, tip=None):
+            made = QAction(icon(picture), text, self)
             if key:
                 made.setShortcut(QKeySequence(key))
             made.triggered.connect(lambda _=False: self.guard(slot))
@@ -811,16 +815,18 @@ class Window(QMainWindow):
             menu.addAction(made)
             return made
 
-        def button(text, made=None, menu=None, tip=""):
-            """For an action, or that opens a menu."""
+        def button(text, made=None, menu=None, picture=None, tip=""):
+            """For an action, or that opens a menu. With no text, its icon alone."""
             shown = QToolButton(autoRaise=True, focusPolicy=Qt.NoFocus)
             if made:
                 shown.setDefaultAction(made)
             else:
+                shown.setIcon(icon(picture))
                 shown.setMenu(menu)
                 shown.setPopupMode(QToolButton.InstantPopup)
                 shown.setToolTip(tip)
             shown.setText(text)
+            shown.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if text else Qt.ToolButtonIconOnly)
             return shown
 
         def menu(title):
@@ -829,48 +835,54 @@ class Window(QMainWindow):
             return made
 
         scene = menu("&Scene")
-        action(scene, "New scene...", self.scene_new)
-        action(scene, "Save", self.save, "Ctrl+S", "The scene")
+        action(scene, "scene", "New scene...", self.scene_new)
+        action(scene, "save", "Save", self.save, "Ctrl+S", "The scene")
 
         edit = menu("&Edit")
-        action(edit, "Undo", lambda: self.edit(self.document.undo), "Ctrl+Z")
-        action(edit, "Redo", lambda: self.edit(self.document.redo), "Ctrl+Shift+Z")
+        action(edit, "undo", "Undo", lambda: self.edit(self.document.undo), "Ctrl+Z")
+        action(edit, "redo", "Redo", lambda: self.edit(self.document.redo), "Ctrl+Shift+Z")
         edit.addSeparator()
-        action(edit, "Copy", self.copy_start, "Ctrl+C", "The node chosen and all under it, to paste here or in another scene")
-        action(edit, "Paste", self.paste, "Ctrl+V", "Beside the node chosen, or in the scene's first node if it is that one")
-        action(edit, "Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
-        action(edit, "Rename", self.rename_start, "F2",
+        action(edit, "copy", "Copy", self.copy_start, "Ctrl+C", "The node chosen and all under it, to paste here or in another scene")
+        action(edit, "paste", "Paste", self.paste, "Ctrl+V", "Beside the node chosen, or in the scene's first node if it is that one")
+        action(edit, "duplicate", "Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
+        action(edit, "rename", "Rename", self.rename_start, "F2",
                "Another name for the node chosen, or for the file if its list was clicked last")
-        action(edit, "Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
+        action(edit, "delete", "Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
         edit.addSeparator()
-        up = action(edit, "Move up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up",
+        up = action(edit, "up", "Move up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up",
                     "Before its sibling: drawn under it")
-        down = action(edit, "Move down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down",
+        down = action(edit, "down", "Move down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down",
                       "After its sibling: drawn over it")
 
         self.project_menu = menu("&Project")
         self.project_menu.aboutToShow.connect(self.project_menu_fill)
 
+        sound = menu("S&ound")
+        action(sound, "AudioPlayer", "Import sounds...", self.assets.sound_choose, None,
+               "MP3, OGG, WAV, FLAC and others, from the PC: it makes them into what the Saturn plays")
+        action(sound, "settings", "Convert the sound chosen...", self.assets.sound_again, None,
+               "The one chosen in the Assets tab: to cut it, or make it smaller")
+
         disc = menu("&Build")
-        run = action(disc, "Run", lambda: self.launch("run"), "F5", "Builds the disc and plays it in the emulator")
-        build = action(disc, "Build", lambda: self.launch("build"), "F7", "Builds the Saturn disc")
+        run = action(disc, "run", "Run", lambda: self.launch("run"), "F5", "Builds the disc and plays it in the emulator")
+        build = action(disc, "build", "Build", lambda: self.launch("build"), "F7", "Builds the Saturn disc")
         disc.addSeparator()
-        action(disc, "Open disc folder", self.disc_open, None, "The .cue and .iso, to copy to a SAROO or open in an emulator")
+        action(disc, "folder", "Open disc folder", self.disc_open, None, "The .cue and .iso, to copy to a SAROO or open in an emulator")
 
         view = menu("&View")
         for dock in self.findChildren(QDockWidget):
             view.addAction(dock.toggleViewAction())
 
-        self.run_bar = row(button("\u25b6 Run", run), button("Build", build))
+        self.run_bar = row(button("Run", run), button("Build", build))
         bar.setCornerWidget(self.run_bar)
         self.run_bar.show()
 
         self.add_menu, self.instance_menu = QMenu(self), QMenu(self)
         self.add_menu.aboutToShow.connect(self.add_menu_fill)
         self.instance_menu.aboutToShow.connect(self.instance_menu_fill)
-        self.tree_bar = row(button("+ Node", menu=self.add_menu, tip="A new node under the one chosen"),
-                            button("+ Scene", menu=self.instance_menu, tip="Another scene of the project, under the node chosen"),
-                            None, button("\u25b2", up), button("\u25bc", down))
+        self.tree_bar = row(button("Node", menu=self.add_menu, picture="new", tip="A new node under the one chosen"),
+                            button("Scene", menu=self.instance_menu, picture="new", tip="Another scene of the project, under the node chosen"),
+                            None, button("", up), button("", down))
 
         self.tools = {}
         group = self.tool_group = QActionGroup(self)
@@ -880,7 +892,7 @@ class Window(QMainWindow):
                 ("rect", "Rectangle", "R", "drag with the left button to fill it, with the right one to empty it"),
                 ("fill", "Fill", "G", "changes the tile clicked and all like it that touch it; right empties them"),
                 ("pick", "Pick", "I", "takes the tile clicked, or a block of them if dragged, to paint with")):
-            made = QAction(text, self, checkable=True)
+            made = QAction(icon(name), text, self, checkable=True)
             made.setShortcut(key)
             made.setToolTip(f"Tiles: {tip} ({key})" + ("" if name == "pick" else ". Ctrl+click or Ctrl+drag picks tiles"))
             made.toggled.connect(self.tool_toggled)
@@ -1044,9 +1056,9 @@ class Window(QMainWindow):
     def project_menu_fill(self):
         menu, session = self.project_menu, self.session
         menu.clear()
-        menu.addAction("Project settings...", lambda: self.guard(self.settings_open)).setToolTip(
+        menu.addAction(icon("settings"), "Project settings...", lambda: self.guard(self.settings_open)).setToolTip(
             "The game's title, main scene, background and input actions")
-        menu.addAction("Open this project's folder", lambda: QDesktopServices.openUrl(
+        menu.addAction(icon("folder"), "Open this project's folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(self.project.folder))))
         if not session:
             return
@@ -1098,6 +1110,8 @@ class Window(QMainWindow):
             if paths != [files.item(i).text() for i in range(files.count())]:
                 files.clear()
                 files.addItems(paths)
+                for i in range(files.count()):
+                    files.item(i).setIcon(icon("scene" if files is self.scenes else "script"))
         self.assets.fill()
 
     def file_open(self, path):
@@ -1223,6 +1237,7 @@ class Window(QMainWindow):
             kind = node.get("type") or node["instance"].rsplit("/", 1)[-1]
             item = QTreeWidgetItem(parent, [node["name"]])
             item.setData(0, Qt.UserRole, where)
+            item.setIcon(0, icon(self.document.resolved(node)["type"]))
             item.setToolTip(0, kind + (f"\n{node['script']}" if node.get("script") else ""))
             item.setFlags(item.flags() | Qt.ItemIsEditable)
             if not where:
@@ -1395,14 +1410,14 @@ class Window(QMainWindow):
     def add_menu_fill(self):
         self.add_menu.clear()
         for name in nodes.TYPES:
-            self.add_menu.addAction(name, lambda n=name: self.guard(
+            self.add_menu.addAction(icon(name), name, lambda n=name: self.guard(
                 lambda: self.edit(lambda: self.document.add_type(n))))
 
     def instance_menu_fill(self):
         self.instance_menu.clear()
         for path in self.project.scene_paths():
             if path != self.document.path:
-                self.instance_menu.addAction(path, lambda p=path: self.guard(
+                self.instance_menu.addAction(icon("scene"), path, lambda p=path: self.guard(
                     lambda: self.edit(lambda: self.document.add_instance(p))))
 
     # The inspector
@@ -1434,7 +1449,11 @@ class Window(QMainWindow):
         title = f"<b>{node['type']}</b>"
         if "instance" in own:
             title += f"<br>instance of {own['instance']}"
-        form.addRow(QLabel(title))
+        picture = QLabel()
+        picture.setPixmap(icon(node["type"]).pixmap(24, 24))
+        head = row(picture, QLabel(title), None)
+        head.layout().setSpacing(8)
+        form.addRow(head)
         field = self.fields["name"] = QLineEdit(node["name"])
         field.setToolTip("What scripts and signals call this node")
         field.editingFinished.connect(self.name_commit)
@@ -1555,11 +1574,11 @@ class Window(QMainWindow):
 
     def file_choose(self, name, kind):
         path, _ = QFileDialog.getOpenFileName(self, name, str(self.project.folder / "assets"),
-                                              "PNG (*.png)" if kind == "image" else "WAV (*.wav)")
+                                              "PNG (*.png)" if kind == "image" else SOUND_FILES)
         if not path:
             return
-        if not Path(path).resolve().is_relative_to(self.project.folder):
-            added = self.assets.add([path], "assets")       # from outside the project: a copy goes in
+        if not Path(path).resolve().is_relative_to(self.project.folder) or (kind == "wav" and not sound_fits(path)):
+            added = self.assets.add([path], "assets")       # from outside the project, or to convert
             if added:
                 self.set_and_show(name, added[0])
             return
