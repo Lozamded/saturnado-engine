@@ -48,9 +48,18 @@ class Demo(unittest.TestCase):
 
     def test_turtlo_plays_and_attacks_every_way(self):
         project = Project(ROOT / "demos/turtlo")
-        lines = build.simulate(build.build(project, "host", quiet), 260, "\n".join((
-            "5 1 B", "8 1 X", "40 1 UP+B", "43 1 X", "80 1 A", "95 1 B", "98 1 X", "140 1 A", "160 1 DOWN+B", "163 1 X",
-            "210 1 DOWN", "")))
+        program = build.build(project, "host", quiet)
+        # The title: its text blinks, and only START leaves it.
+        texts = [["Press Start" in line for line in frame.splitlines() if line.startswith("drawText")]
+                 for frame in "\n".join(build.simulate(program, 100, "10 1 A\n12 1 X\n")).split("endFrame")][:100]
+        self.assertTrue(all(texts), "it left the title")
+        shown = [any(frame) for frame in texts]
+        self.assertEqual(sum(a != b for a, b in zip(shown, shown[1:])), 3)
+        title = 3       # frames, and then the level
+        lines = build.simulate(program, 260 + title, "\n".join(("2 1 START", *(f"{frame + title} 1 {keys}" for frame, keys in (
+            (0, "X"), (5, "B"), (8, "X"), (40, "UP+B"), (43, "X"), (80, "A"), (95, "B"), (98, "X"), (140, "A"),
+            (160, "DOWN+B"), (163, "X"), (210, "DOWN"))), "")))
+        self.assertFalse(any("Press Start" in line for line in lines[-200:]))
         played = {int(m[1]) for line in lines if (m := re.match(r"drawSpriteFrame \d+ (\d+)", line))}
         # the thrust, upwards, the spin, downwards and into his shell
         self.assertLessEqual({8, 23, 24, 25, 26, 12, 13, 14, 15, 27, 28, 22}, played)

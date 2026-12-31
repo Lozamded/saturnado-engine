@@ -17,20 +17,17 @@ from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
 from .manager import project_title
-from .project import PROJECT_FILE, Project, ProjectError, join, plain_name
+from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scene_renamed
+from .project_settings import ProjectSettings, qcolor
 from .scene_tree import SceneTree
 from .sprite_frames import SpriteFrames
-from .tiles import Palette, pattern, stamp
+from .tiles import Palette, PaletteView, pattern, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
 SCREEN_W, SCREEN_H = 320, 224
 MAP_CELL_BYTES = 9      # the map, libgame2d's copy of it, and a byte for the solid ones
 SPRITES = ("Sprite2D", "AnimatedSprite2D")
 SHAPES = {"CharacterBody2D": "#50a0ff", "StaticBody2D": "#40d0a0", "Area2D": "#ff70c0"}
-
-
-def qcolor(rgb):
-    return QColor(*(v * 255 // 31 for v in rgb))
 
 
 def rectangle(a, b):
@@ -598,10 +595,8 @@ class TileEditor(QDialog):
             box.toggled.connect(lambda on, name=name: (setattr(self.view, name, on), self.view.update()))
             bar.addWidget(box)
 
-        tileset = QScrollArea()
-        tileset.setWidget(self.palette_)
         split = QSplitter()
-        split.addWidget(tileset)
+        split.addWidget(PaletteView(self.palette_))
         split.addWidget(self.view)
         split.setStretchFactor(1, 1)
         split.setSizes([min(self.width() // 2, max(200, width * self.palette_.scale + 24)), self.width()])
@@ -689,7 +684,9 @@ class Window(QMainWindow):
         self.session = session
         self.leaving = False
         self.document = None
+        self.copied = None          # the node to paste, from any scene: Document.copied()
         self.brush = [[0]]          # the tiles to paint with: tiles.py
+        self.tileset_scale = 2      # the inspector's: it is kept from one node to another
         self.tile_editor = None     # the big one, while it is open
         self.process = None
         self.filling = False
@@ -777,7 +774,8 @@ class Window(QMainWindow):
             self.project_menu.aboutToShow.connect(self.project_menu_fill)
             button.setMenu(self.project_menu)
             bar.addWidget(button)
-            bar.addSeparator()
+        action("Project settings", self.settings_open, None, "The game's title, main scene, background and input actions")
+        bar.addSeparator()
         add = QToolButton(text="+ Node", popupMode=QToolButton.InstantPopup)
         self.add_menu = QMenu(self)
         self.add_menu.aboutToShow.connect(self.add_menu_fill)
@@ -785,6 +783,8 @@ class Window(QMainWindow):
         bar.addWidget(add)
         action("Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
         action("Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
+        action("Copy", self.copy_start, "Ctrl+C", "The node chosen and all under it, to paste here or in another scene")
+        action("Paste", self.paste, "Ctrl+V", "Beside the node chosen, or in the scene's first node if it is that one")
         action("Rename", self.rename_start, "F2", "Another name for the node chosen, or for the file if its list was clicked last")
         action("Up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up", "Before its sibling: drawn under it")
         action("Down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down", "After its sibling: drawn over it")
@@ -973,6 +973,29 @@ class Window(QMainWindow):
             QUrl.fromLocalFile(str(self.project.folder))))
         menu.addAction("Project manager", lambda: session.guard(session.manage, self))
 
+    def settings_open(self):
+        dialog = ProjectSettings(self.project, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.settings_apply(dialog.changed())
+
+    def settings_apply(self, values):
+        if not values:
+            return
+        before = self.project.settings.get("input", {})
+        self.project.settings_change(values)
+        self.viewport.update()
+        self.update_title()
+        self.log.appendPlainText(f"Project settings saved: {', '.join(values)}")
+        now = {name.upper() for name in self.project.settings.get("input", {})}
+        for name in before:
+            if name.upper() in now:
+                continue
+            for path in self.project.scripts:
+                text = (self.project.folder / path).read_text(encoding="utf-8", errors="replace")
+                if re.search(rf"\bACTION_{re.escape(name.upper())}\b", text):
+                    self.log.appendPlainText(f"There is no action {name} now, but {path} uses ACTION_{name.upper()}: "
+                                             "change it there too")
+
     def may_leave_project(self):
         if self.process is not None:
             raise ProjectError("The build or the game is still running: wait for it, or close the emulator, first")
@@ -1011,13 +1034,19 @@ class Window(QMainWindow):
         new, changed = self.project.rename_file(path, name)
         if new == path:
             return
-        self.document.file_renamed(path, new)
+        self.file_renamed(path, new)
         self.refresh()
         for files in (self.scenes, self.scripts):
             for item in files.findItems(new, Qt.MatchExactly):
                 files.setCurrentItem(item)
         self.assets.select(new)
         self.log.appendPlainText(f"{path} is now {new}" + (f"; changed too: {', '.join(changed)}" if changed else ""))
+
+    def file_renamed(self, old, new):
+        """What isn't in the files knows it too: the open scene, and the node copied."""
+        self.document.file_renamed(old, new)
+        if self.copied:
+            scene_renamed(self.copied, old, new)
 
     def scenes_menu(self, point):
         menu = QMenu(self)
@@ -1135,6 +1164,10 @@ class Window(QMainWindow):
         menu = QMenu(self)
         menu.addAction("Rename", self.node_rename_start)
         menu.addAction("Duplicate", lambda: self.guard(lambda: self.edit(self.document.duplicate)))
+        menu.addAction("Copy", lambda: self.guard(self.node_copy))
+        for text, inside in (("Paste beside", False), ("Paste inside", True)):
+            made = menu.addAction(text, lambda inside=inside: self.guard(lambda: self.paste(inside)))
+            made.setEnabled(self.copied is not None and (inside or bool(self.document.selected)))
         menu.addAction("Delete", lambda: self.guard(lambda: self.edit(self.document.delete)))
         menu.addSeparator()
         problem = self.document.branch_problem()
@@ -1174,6 +1207,24 @@ class Window(QMainWindow):
                 raise ProjectError("Only files are duplicated, not folders")
             return self.assets.duplicate(self.assets.current())
         self.edit(self.document.duplicate)
+
+    def copy_start(self):
+        if self.asset_chosen():
+            raise ProjectError("Copy is for the scene's nodes: click one first. For a file there is Duplicate")
+        self.node_copy()
+
+    def node_copy(self):
+        self.name_commit()
+        self.copied = self.document.copied()
+        self.statusBar().showMessage(f"{self.copied['root']['name']} copied: open any scene and paste it", 5000)
+
+    def paste(self, inside=False):
+        if self.copied is None:
+            raise ProjectError("Nothing is copied yet: choose a node and press Ctrl+C")
+        notes = []
+        self.edit(lambda: notes.extend(self.document.paste(self.copied, inside or not self.document.selected)))
+        for note in notes:
+            self.log.appendPlainText(f"{self.document.name_path(self.document.selected)} pasted: {note}")
 
     def rename_start(self):
         for files in (self.scenes, self.scripts):
@@ -1299,13 +1350,11 @@ class Window(QMainWindow):
             if schema["kind"] == "tiles":
                 continue                    # the palette sets them
             if schema["kind"] == "cells":
-                palette = Palette(self)
+                palette = Palette(self, self.tileset_scale)
                 palette.show_node(node)
                 self.fields[name] = palette
-                area = QScrollArea()
-                area.setWidget(palette)
-                area.setMinimumHeight(110)
-                form.addRow(area)
+                palette.zoomed.connect(lambda *_, palette=palette: setattr(self, "tileset_scale", palette.scale))
+                form.addRow(PaletteView(palette))
                 big = self.fields["expand"] = QPushButton("Expand...")
                 big.setToolTip("The tileset and the map in a big window of their own")
                 # Once the click has ended: what is done there fills the inspector again, this button included.

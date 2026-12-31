@@ -14,14 +14,16 @@ sys.path.insert(0, str(ROOT))
 from PIL import Image  # noqa: E402
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import (  # noqa: E402
-    QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent)
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QMessageBox  # noqa: E402
+    QColor, QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QWheelEvent)
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
 from saturnadot_tools import fit, nodes  # noqa: E402
 from saturnadot_tools.build import build  # noqa: E402
 from saturnadot_tools.compiler import Compiler  # noqa: E402
 from saturnadot_tools.editor import ResizeMap, Window  # noqa: E402
 from saturnadot_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
 from saturnadot_tools.project import Project, ProjectError, new_project  # noqa: E402
+from saturnadot_tools.project_settings import ProjectSettings  # noqa: E402
+from saturnadot_tools.tiles import PaletteView  # noqa: E402
 
 
 def mouse(view, kind, point, button=Qt.LeftButton, keys=Qt.NoModifier):
@@ -318,6 +320,48 @@ class Editor(unittest.TestCase):
         self.window.brush = [[7, 500]]
         self.window.inspector_fill()
         self.assertEqual(self.window.brush, [[0]])
+
+    def test_the_tileset_zooms(self):
+        self.ground("paint")
+        window = self.window
+        palette, view = window.fields["cells"], window.inspector.findChild(PaletteView)
+        self.assertEqual((palette.scale, view.label.text()), (2, "200%"))
+        for _ in range(10):
+            view.closer.click()
+        self.assertEqual((palette.scale, view.label.text(), view.closer.isEnabled()), (8, "800%", False))
+        self.assertEqual(palette.width(), palette.picture.width() * 8)
+        click(palette, QPointF(3.5, 0.5) * palette.size * 8)                # the tile under the mouse, still
+        self.assertEqual(window.brush, [[3]])
+        window.inspector_fill()                                             # kept
+        palette, view = window.fields["cells"], window.inspector.findChildren(PaletteView)[-1]
+        self.assertEqual((palette.scale, view.label.text()), (8, "800%"))
+        for _ in range(10):
+            view.out.click()
+        self.assertEqual((palette.scale, view.out.isEnabled()), (1, False))
+
+    def test_the_wheel_zooms_the_tileset_where_the_mouse_is(self):
+        self.ground("paint")
+        palette = self.window.fields["cells"]
+        view = PaletteView(palette)
+        self.addCleanup(view.deleteLater)
+        view.resize(120, 130)
+        view.show()
+        self.app.processEvents()
+
+        def wheel(turned, keys=Qt.ControlModifier):
+            QApplication.sendEvent(palette, QWheelEvent(
+                spot, palette.mapToGlobal(spot), QPoint(), QPoint(0, turned), Qt.NoButton, keys, Qt.NoScrollPhase, False))
+        palette.zoom(2, QPointF(0, 0))
+        spot = QPointF(palette.size * 2.5 * 4, palette.size * 0.5 * 4)      # the third tile
+        tile, seen = palette.tile_at(spot), palette.mapTo(view.area.viewport(), spot)
+        wheel(120)
+        self.assertEqual(palette.scale, 5)
+        now = palette.mapFrom(view.area.viewport(), seen)
+        self.assertEqual(palette.tile_at(now), tile)
+        self.assertLess(abs(now.x() / 5 - spot.x() / 4), 1)
+        wheel(0)
+        wheel(120, Qt.NoModifier)                                           # it scrolls
+        self.assertEqual(palette.scale, 5)
 
     def test_the_big_tile_editor(self):
         window, document = self.window, self.window.document
@@ -715,6 +759,116 @@ class Editor(unittest.TestCase):
         window.document.selected = ()
         with self.assertRaisesRegex(ProjectError, "this scene already"):
             window.document.save_branch("all")
+
+    def test_project_settings(self):
+        window, project = self.window, self.window.project
+        project.settings["bios"] = "kept.bin"
+        dialog = ProjectSettings(project, window)
+        self.addCleanup(dialog.deleteLater)
+        save = dialog.buttons.button(QDialogButtonBox.Save)
+        self.assertEqual((dialog.changed(), save.isEnabled()), ({}, True))
+        dialog.title.setText(" ")
+        self.assertFalse(save.isEnabled())
+        dialog.title.setText("Moon 2")
+        dialog.scene.setCurrentText("scenes/level.scene")
+        with mock.patch("saturnadot_tools.project_settings.QColorDialog.getColor", return_value=QColor(255, 0, 80)):
+            dialog.color.click()
+        names = [name for name, _ in dialog.actions()]
+        jump = names.index("jump")
+        for name, right in (("2x", False), ("LEFT", False), ("hop", True)):
+            dialog.table.item(jump, 0).setText(name)
+            self.assertEqual(save.isEnabled(), right, name)
+        dialog.action_new()
+        self.assertIn("Tick a button for action1", dialog.note.text())
+        dialog.table.item(len(names), 1 + nodes.BUTTONS.index("Z")).setCheckState(Qt.Checked)
+        self.assertTrue(save.isEnabled())
+        with mock.patch("saturnadot_tools.editor.ProjectSettings", return_value=dialog), \
+                mock.patch.object(dialog, "exec", return_value=QDialog.Accepted):
+            window.settings_open()
+        settings = Project(self.folder).settings                            # from the disk
+        self.assertEqual(settings, project.settings)
+        self.assertEqual([settings[k] for k in ("name", "title", "main_scene", "background", "bios")],
+                         ["moonrun", "Moon 2", "scenes/level.scene", [31, 0, 10], "kept.bin"])
+        self.assertEqual(settings["input"], {"left": ["LEFT"], "right": ["RIGHT"], "hop": ["A", "B", "C"],
+                                             "start": ["START"], "action1": ["Z"]})
+        self.assertIn("Moon 2", window.windowTitle())
+        self.assertRegex(window.log.toPlainText(), r"no action jump now, but scripts/\w+\.c uses ACTION_JUMP")
+        Compiler(Project(self.folder), self.temporary / "out").compile()
+        dialog = ProjectSettings(project, window)
+        dialog.table.setCurrentCell(len(names), 0)
+        dialog.action_remove()
+        self.assertEqual(list(dialog.changed()["input"]), ["left", "right", "hop", "start"])
+        with mock.patch.object(project, "save_settings", side_effect=OSError("full")), self.assertRaises(OSError):
+            window.settings_apply(dialog.changed())
+        self.assertEqual(project.settings, settings)
+
+    def test_a_node_is_copied_to_another_scene(self):
+        window = self.window
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            window.guard(window.paste)
+        self.assertIn("Nothing is copied", warning.call_args[0][2])
+        window.document.scene = {"root": {"name": "One", "type": "Node2D", "children": [
+            {"name": "Box", "type": "Node2D", "props": {"x": 100, "y": 20}, "children": [
+                {"name": "Eye", "type": "Sprite2D", "props": {"x": 5, "texture": "assets/tiles.png"},
+                 "exports": {"up": "Box", "lid": "Box/Eye/Lid", "far": "Hero", "gone": "Boxer", "speed": 2},
+                 "children": [{"name": "Lid", "type": "Node2D"}]}]},
+            {"name": "Hero", "type": "Node2D"}, {"name": "Boxer", "type": "Node2D"}]},
+            "connections": [{"from": "Box/Eye/Lid", "signal": "a", "to": "Box/Eye", "method": "m"},
+                            {"from": "Box/Eye", "signal": "b", "to": "Hero", "method": "n"},
+                            {"from": "Boxer", "signal": "c", "to": "Hero", "method": "o"}]}
+        window.project.save_scene("scenes/two.scene", {"root": {"name": "Two", "type": "Node2D", "children": [
+            {"name": "Eye", "type": "Node2D", "props": {"x": 40, "y": 1}}, {"name": "Hero", "type": "Node2D"}]},
+            "connections": []})
+        window.document.selected = (0, 0)
+        window.refresh()
+        window.copy_start()
+        window.document.saved = json.dumps(window.document.scene)
+        window.file_renamed("assets/tiles.png", "assets/other.png")         # while it waits to be pasted
+        window.open("scenes/two.scene")
+        document = window.document
+        before = json.dumps(document.scene)
+        window.paste()                                                      # the root is chosen: in it
+        self.assertEqual((document.selected, document.node()["name"]), ((2,), "Eye2"))
+        self.assertEqual(document.position((2,)), (105, 20))
+        self.assertEqual(document.node()["props"]["texture"], "assets/other.png")
+        self.assertEqual(document.node()["exports"], {"lid": "Eye2/Lid", "far": "Hero", "speed": 2})
+        self.assertEqual(document.scene["connections"], [{"from": "Eye2/Lid", "signal": "a", "to": "Eye2", "method": "m"}])
+        log = window.log.toPlainText()
+        for said in ("up was Box,", "gone was Boxer,", "the signal b"):
+            self.assertIn(said, log)
+        self.assertNotIn("the signal c", log)
+        window.paste()                                                      # beside it, and not in it
+        self.assertEqual((document.selected, document.node()["name"]), ((3,), "Eye3"))
+        window.select((0,))
+        window.paste(True)
+        self.assertEqual((document.selected, document.name_path(document.selected)), ((0, 0), "Eye/Eye"))
+        self.assertEqual((document.position((0, 0)), document.node()["props"]["x"]), ((105, 20), 65))
+        for _ in range(3):
+            window.edit(document.undo)
+        self.assertEqual(json.dumps(document.scene), before)
+
+    def test_a_whole_scene_is_pasted_and_the_game_builds(self):
+        window = self.window
+        window.document.selected = ()
+        window.copy_start()
+        window.project.save_scene("scenes/two.scene", {"root": {"name": "Two", "type": "Node2D"}, "connections": []})
+        window.open("scenes/two.scene")
+        window.paste()
+        window.save()
+        (old, wired), (new, wired2) = (window.project.expand(f"scenes/{n}.scene") for n in ("level", "two"))
+        count = lambda node: 1 + sum(map(count, node.get("children", [])))
+        self.assertEqual((count(new), len(wired2)), (count(old) + 1, len(wired)))
+        Compiler(Project(self.folder), self.temporary / "out").compile()
+
+    def test_a_paste_cannot_put_a_scene_inside_itself(self):
+        window = self.window
+        window.select(self.find("Coins") + (0,))
+        window.copy_start()
+        window.open(window.document.node()["instance"])
+        before = json.dumps(window.document.scene)
+        with self.assertRaisesRegex(ProjectError, "inside itself"):
+            window.paste()
+        self.assertEqual((json.dumps(window.document.scene), window.document.undos), (before, []))
 
     def test_what_a_script_is_given_survives_a_new_scene(self):
         window, document = self.window, self.window.document

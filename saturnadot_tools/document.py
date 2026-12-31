@@ -3,7 +3,7 @@ import copy
 import json
 
 from . import nodes
-from .project import ProjectError, file_name, scene_renamed, symbol
+from .project import ProjectError, file_name, join, scene_renamed, symbol
 
 MAP_SIDE_MAX = 256
 
@@ -140,8 +140,8 @@ class Document:
             y += float(nodes.value(above, "y"))
         return x, y
 
-    def add_instance(self, path, props=None):
-        # Refused here and not at the build: the viewport would go round for ever.
+    def _instance_check(self, path):
+        """Refused here and not at the build: the viewport would go round for ever."""
         def uses(scene_path, seen=()):
             if scene_path == self.path or scene_path in seen:
                 return True
@@ -154,6 +154,9 @@ class Document:
             return False
         if uses(path):
             raise ProjectError(f"{path} holds this scene: it can't go inside itself")
+
+    def add_instance(self, path, props=None):
+        self._instance_check(path)
         name = path.rsplit("/", 1)[-1].removesuffix(".scene")
         self.add({"name": name[:1].upper() + name[1:], "instance": path, **({"props": props} if props else {})})
 
@@ -243,6 +246,66 @@ class Document:
             self.selected = self.selected[:-1]
             self.add(node)
 
+    def copied(self):
+        """The node chosen and all under it, for paste(), here or in another scene of the project."""
+        at = self.name_path(self.selected)
+        inside = lambda path: at == "." or path == at or path.startswith(at + "/")
+        ends = [(c, inside(c["from"]), inside(c["to"])) for c in self.scene["connections"]]
+        return copy.deepcopy({
+            "scene": self.path, "at": at, "place": self.position(self.selected), "root": self.node(),
+            "connections": [c for c, a, b in ends if a and b], "left": [c for c, a, b in ends if a != b]})
+
+    def paste(self, copied, inside=False):
+        """Puts what was copied beside the node chosen (under it if inside, or if it is the root), at the same place
+        on the scene. What is said between its own nodes comes with it. Returns what doesn't, a line for each.
+        """
+        root, at = copy.deepcopy(copied["root"]), copied["at"]
+        stack, below = [root], []
+        while stack:
+            below.append(stack.pop())
+            stack += below[-1].get("children", [])
+        for path in {node["instance"] for node in below if "instance" in node}:
+            self._instance_check(path)
+        here, stack = set(), [(self.scene["root"], ".")]
+        while stack:
+            node, where = stack.pop()
+            here.add(where)
+            stack += [(child, join(where, child["name"])) for child in self.resolved(node).get("children", [])]
+
+        parent = self.selected if inside else self.selected[:-1]
+        self.checkpoint()
+        above = self.node(parent)
+        root["name"] = self._unique(above, root["name"])
+        siblings = above.setdefault("children", [])
+        siblings.append(root)
+        self.selected = parent + (len(siblings) - 1,)
+        self._keep_at(*copied["place"])
+
+        new, notes = self.name_path(self.selected), []
+
+        def follow(path):
+            """Where one of the nodes copied is now; None for any other."""
+            if at == ".":
+                return join(new, path)
+            return new + path[len(at):] if path == at or path.startswith(at + "/") else None
+        for node in below:
+            for name, value in list(node.get("exports", {}).items()):
+                if not isinstance(value, str) or not value:
+                    continue
+                now = follow(value)
+                if now is None and value not in here:
+                    notes.append(f"{node['name']}'s {name} was {value}, which isn't in {self.path}: choose it again")
+                    del node["exports"][name]
+                elif now is not None:
+                    node["exports"][name] = now
+            if node.get("exports") == {}:
+                del node["exports"]
+        self.scene["connections"] += [{**c, "from": follow(c["from"]), "to": follow(c["to"])}
+                                      for c in copied["connections"]]
+        notes += [f"the signal {c['signal']} from {c['from']} to {c['to']} ({c['method']}) wasn't copied: one of the two "
+                  "is outside what was copied" for c in copied["left"]]
+        return notes
+
     def move(self, step):
         """Up or down among its siblings: what is lower in the tree is drawn over."""
         if not self.selected:
@@ -277,13 +340,17 @@ class Document:
         above.setdefault("children", []).insert(number, node)
         self.selected = parent + (number,)
         if not same:
-            now = self.position(self.selected)
-            for name, moved in (("x", x - now[0]), ("y", y - now[1])):
-                if moved:
-                    value = round(float(nodes.value(self.resolved(node), name)) + moved, 3)
-                    self._set_prop(name, int(value) if value == int(value) else value)
+            self._keep_at(x, y)
             self._connections_follow(old, self.name_path(self.selected))
         return True
+
+    def _keep_at(self, x, y):
+        """The node chosen goes to a place on the scene, wherever its parents are."""
+        now = self.position(self.selected)
+        for name, moved in (("x", x - now[0]), ("y", y - now[1])):
+            if moved:
+                value = round(float(nodes.value(self.resolved(self.node()), name)) + moved, 3)
+                self._set_prop(name, int(value) if value == int(value) else value)
 
     def node_paths(self):
         """Every node of the scene, not those inside its instances."""

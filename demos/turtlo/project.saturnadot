@@ -1,7 +1,7 @@
 {
   "name": "turtlo",
   "title": "Turtlo",
-  "main_scene": "scenes/level1.scene",
+  "main_scene": "scenes/main.scene",
   "background": [
     2,
     3,
@@ -26,6 +26,9 @@
     ],
     "attack": [
       "B"
+    ],
+    "start": [
+      "START"
     ]
   }
 }

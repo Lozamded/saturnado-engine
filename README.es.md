@@ -150,6 +150,12 @@ python3 saturnadot.py sim demos/turtlo --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # las pruebas del propio motor
 ```
 
+## Ajustes del proyecto
+
+**Project settings**, en la barra de arriba, tiene el título del juego, la escena con la que empieza, el color de fondo y las
+**acciones de entrada**: añade una, ponle nombre y marca sus botones. En un script, `jump` es `ACTION_JUMP`. Si renombras o quitas
+una acción, los scripts que aún la usan salen en el panel Output. **Save** guarda `project.saturnadot` al momento; Ctrl+Z no lo deshace.
+
 ## Poner nombre a los nodos
 
 Un nodo nuevo se llama como su tipo. Para darle un nombre propio, elígelo y escríbelo en **name**, arriba en el inspector,
@@ -163,6 +169,14 @@ mismo lugar de la pantalla, sus hijos y señales van con él, y Ctrl+Z lo devuel
 `$("../Door")`, salen en el panel Output, para que cambies su ruta.
 
 **Ctrl+Up** y **Ctrl+Down** lo mueven un puesto entre los que tiene al lado.
+
+## Copiar nodos a otra escena
+
+Elige un nodo, pulsa **Ctrl+C**, abre la otra escena y pulsa **Ctrl+V**. Con el nodo va todo lo que tiene dentro, y también las
+señales entre sus nodos. Se pega al lado del nodo elegido, en el mismo lugar de la pantalla; con un clic derecho en un nodo y **Paste
+inside** lo pones dentro de ese. Lo que no se copia, como una señal hacia un nodo que no iba en la copia, sale en el panel Output.
+
+Es una copia: los cambios posteriores en una no llegan a la otra. Para eso, usa **Save as scene...** y añade esa escena a las dos.
 
 ## Gestionar los assets
 
@@ -217,6 +231,8 @@ inspector cambia cualquier lado. Un clic derecho en un tile del inspector lo hac
 Para pintar con **varios tiles a la vez**, arrastra sobre ellos en el tileset, o haz clic en una esquina y Mayús+clic en la otra.
 Ctrl+clic añade o quita un solo tile; los huecos entre ellos dejan el mapa como está. Paint pone el bloque entero, y Rectangle y Fill
 lo repiten. Un clic derecho en uno de ellos los hace sólidos a todos, o dejan de serlo.
+
+Los botones **-** y **+** debajo del tileset, o Ctrl+rueda sobre él, cambian su zoom.
 
 **Expand...**, debajo del tileset en el inspector, abre el tileset y el mapa lado a lado en una ventana grande, con las mismas
 herramientas y teclas. La rueda acerca o aleja el mapa, Ctrl+rueda el tileset, y arrastrar con el botón central mueve el mapa. Lo que

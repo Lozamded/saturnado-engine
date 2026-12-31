@@ -251,7 +251,7 @@ class Assets(QWidget):
         moves = [(old, new) for old, new in lost.items() if new]
         changed = self.window_.project.assets_moved(moves)
         for old, new in moves:
-            self.window_.document.file_renamed(old, new)
+            self.window_.file_renamed(old, new)
         self.done("Found: " + ", ".join(f"{old} is {new}" for old, new in moves)
                   + (f"; changed: {', '.join(changed)}" if changed else ""))
 
@@ -386,7 +386,7 @@ class Assets(QWidget):
         self.window_.name_commit()
         moves, changed = self.window_.project.asset_move(old, new)
         for a, b in moves:
-            self.window_.document.file_renamed(a, b)
+            self.window_.file_renamed(a, b)
         self.done(f"{old} is now {new}" + (f"; changed too: {', '.join(changed)}" if changed else ""), new)
 
     def duplicate(self, path):

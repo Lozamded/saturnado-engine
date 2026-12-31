@@ -299,6 +299,16 @@ class Project:
     def save_settings(self):
         (self.folder / PROJECT_FILE).write_text(json.dumps(self.settings, indent=2) + "\n", encoding="utf-8")
 
+    def settings_change(self, values):
+        """Some settings, on disk too; if they can't be written, none changes."""
+        before = self.settings
+        self.settings = {**before, **values}
+        try:
+            self.save_settings()
+        except OSError:
+            self.settings = before
+            raise
+
     def expand(self, path, _inside=()):
         """A scene with its instances replaced by what they hold: (root, connections with paths from the root)."""
         if path in _inside:

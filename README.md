@@ -149,6 +149,12 @@ python3 saturnadot.py sim demos/turtlo --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # the engine's own tests
 ```
 
+## Project settings
+
+**Project settings**, in the top bar, has the game's title, the scene it starts with, the background colour and the **input
+actions**: add one, give it a name and tick its buttons. In a script, `jump` is `ACTION_JUMP`. If you rename or remove an action, the
+scripts that still use it are listed in the Output panel. **Save** writes `project.saturnadot` at once; Ctrl+Z doesn't undo it.
+
 ## Name the nodes
 
 A new node is called as its type. To give it a name of its own, choose it and write it in **name**, at the top of the
@@ -162,6 +168,14 @@ place on the screen, its children and signals go with it, and Ctrl+Z puts it bac
 listed in the Output panel, for you to change its path.
 
 **Ctrl+Up** and **Ctrl+Down** move it one place among those beside it.
+
+## Copy nodes to another scene
+
+Choose a node, press **Ctrl+C**, open the other scene and press **Ctrl+V**. All under the node goes with it, and so do the signals
+between its nodes. It is pasted beside the node chosen, at the same place on the screen; right click a node and choose **Paste
+inside** to put it under that one. What doesn't come, as a signal to a node that wasn't copied, is listed in the Output panel.
+
+It is a copy: later changes to one don't reach the other. For that, use **Save as scene...** and add that scene to both.
 
 ## Manage the assets
 
@@ -213,6 +227,8 @@ changes any side. A right click on a tile in the inspector makes it solid, or no
 To paint with **several tiles at once**, drag over them in the tileset, or click one corner and Shift+click the other. Ctrl+click
 adds or takes off a single tile; the gaps between them leave the map as it is. Paint puts the whole block down, and Rectangle and
 Fill repeat it. A right click on one of them makes them all solid, or not.
+
+The **-** and **+** buttons under the tileset, or Ctrl+wheel over it, change its zoom.
 
 **Expand...**, under the tileset in the inspector, opens the tileset and the map side by side in a big window, with the same tools and
 keys. The wheel zooms the map, Ctrl+wheel the tileset, and dragging with the middle button moves the map. What you draw is in the scene

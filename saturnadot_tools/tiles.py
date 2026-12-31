@@ -2,11 +2,13 @@
 
 A brush is rows of tiles, as a map's cells; -1 is a gap, which leaves the map as it is.
 """
-from PySide6.QtCore import QPointF, QRect, Qt
+from PySide6.QtCore import QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 from . import nodes
+
+SCALE_MIN, SCALE_MAX = 1, 8
 
 
 def brush_of(tiles, columns):
@@ -41,6 +43,8 @@ def stamp(cell, brush, start=None):
 
 class Palette(QWidget):
     """The tileset of the TileMap chosen, where the brush is taken from."""
+    zoomed = Signal(int, QPointF)   # the scale it had, and the point of it that stays in its place
+
     def __init__(self, window, scale=2):
         super().__init__()
         self.window_, self.scale = window, scale
@@ -48,7 +52,8 @@ class Palette(QWidget):
         self.first = None           # the corner that a drag or Shift+click goes from
         self.dragging = False
         self.setToolTip("Click: the tile to paint. Drag, or Shift+click: a block of them. Ctrl+click: adds or takes "
-                        "off one.\nRight click: solid or not (red), all those chosen if it is one of them.")
+                        "off one.\nRight click: solid or not (red), all those chosen if it is one of them.\n"
+                        "Ctrl+wheel: zoom.")
 
     def show_node(self, node):
         self.size = nodes.value(node, "tile_size")
@@ -63,6 +68,12 @@ class Palette(QWidget):
         self.scale = scale
         self.setFixedSize(max(32, self.picture.width() * scale), max(32, self.picture.height() * scale))
         self.update()
+
+    def zoom(self, steps, point):
+        before, scale = self.scale, min(SCALE_MAX, max(SCALE_MIN, self.scale + steps))
+        if scale != before:
+            self.scale_set(scale)
+            self.zoomed.emit(before, point)
 
     def columns(self):
         return self.picture.width() // self.size
@@ -133,4 +144,50 @@ class Palette(QWidget):
         if not event.modifiers() & Qt.ControlModifier:
             event.ignore()                  # it scrolls
             return
-        self.scale_set(min(8, max(1, self.scale + (1 if event.angleDelta().y() > 0 else -1))))
+        turned = event.angleDelta().y()
+        self.zoom((turned > 0) - (turned < 0), event.position())
+        event.accept()
+
+
+class PaletteView(QWidget):
+    """A palette with its scroll bars, and the buttons of its zoom."""
+    def __init__(self, palette):
+        super().__init__()
+        self.palette_ = palette
+        self.area = QScrollArea()
+        self.area.setWidget(palette)
+        self.area.setMinimumHeight(110)
+        self.out, self.closer, self.label = QToolButton(), QToolButton(), QLabel()
+        for button, text, tip, step in ((self.out, "\u2212", "Zoom out", -1), (self.closer, "+", "Zoom in", 1)):
+            button.setText(text)
+            button.setToolTip(f"{tip} (Ctrl+wheel over the tileset)")
+            button.clicked.connect(lambda _=False, step=step: palette.zoom(step, self.middle()))
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setMinimumWidth(self.label.fontMetrics().horizontalAdvance("0000%"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Zoom"))
+        for widget in (self.out, self.label, self.closer):
+            row.addWidget(widget)
+        row.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.area, 1)
+        layout.addLayout(row)
+        palette.zoomed.connect(self.zoomed)
+        self.scale_show()
+
+    def middle(self):
+        """The point of the palette in the middle of what is seen."""
+        return QPointF(self.palette_.mapFrom(self.area.viewport(), self.area.viewport().rect().center()))
+
+    def zoomed(self, before, point):
+        moved = point * (self.palette_.scale / before) - point
+        for bar, by in ((self.area.horizontalScrollBar(), moved.x()), (self.area.verticalScrollBar(), moved.y())):
+            bar.setValue(bar.value() + round(by))
+        self.scale_show()
+
+    def scale_show(self):
+        scale = self.palette_.scale
+        self.label.setText(f"{scale * 100}%")
+        self.out.setEnabled(scale > SCALE_MIN)
+        self.closer.setEnabled(scale < SCALE_MAX)

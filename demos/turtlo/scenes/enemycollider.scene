@@ -4,7 +4,17 @@
     "type": "Area2D",
     "props": {
       "groups": "enemycollider"
-    }
+    },
+    "children": [
+      {
+        "name": "Sprite2D",
+        "type": "Sprite2D",
+        "props": {
+          "texture": "assets/sprites/enemycollider.png",
+          "visible": false
+        }
+      }
+    ]
   },
   "connections": []
 }
