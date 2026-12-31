@@ -46,6 +46,15 @@ class Demo(unittest.TestCase):
         self.assertTrue(any("MOON RUN" in line for line in lines[clear:]))
         self.assertTrue(any(line.startswith("unloadTileMaps") for line in lines[clear:]))
 
+    def test_turtlo_plays_and_attacks_every_way(self):
+        project = Project(ROOT / "demos/turtlo")
+        lines = build.simulate(build.build(project, "host", quiet), 260, "\n".join((
+            "5 1 B", "8 1 X", "40 1 UP+B", "43 1 X", "80 1 A", "95 1 B", "98 1 X", "140 1 A", "160 1 DOWN+B", "163 1 X",
+            "210 1 DOWN", "")))
+        played = {int(m[1]) for line in lines if (m := re.match(r"drawSpriteFrame \d+ (\d+)", line))}
+        # the thrust, upwards, the spin, downwards and into his shell
+        self.assertLessEqual({8, 23, 24, 25, 26, 12, 13, 14, 15, 27, 28, 22}, played)
+
     def test_an_animation_plays_its_frames_in_any_order(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)

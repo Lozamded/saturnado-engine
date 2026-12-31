@@ -5,9 +5,8 @@ __pycache__/
 /*.png
 .venv/
 
-# A private learning port: its art is from the original game
-demos/turtlo/
-
+#unused Turtlo assets
+demos/turtlo/old
 
 #Agent (Private for safety)
 CLAUDE.md

@@ -1,0 +1,17 @@
+{
+  "root": {
+    "name": "Main",
+    "type": "Node2D",
+    "children": [
+      {
+        "name": "Hello",
+        "type": "Label",
+        "props": {
+          "x": 100,
+          "y": 104,
+          "text": "HELLO, SATURN"
+        }
+      }
+    ]
+  }
+}

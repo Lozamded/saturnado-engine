@@ -1,0 +1,83 @@
+{
+  "root": {
+    "name": "Eagle",
+    "type": "CharacterBody2D",
+    "script": "scripts/eagle.c",
+    "props": {
+      "shape_x": -12,
+      "shape_y": -18,
+      "shape_w": 24,
+      "shape_h": 38,
+      "layer": 2
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/sprites/eagle.png",
+          "frame_w": 48,
+          "frame_h": 48,
+          "autoplay": "fly",
+          "animations": {
+            "fly": {
+              "first": 0,
+              "count": 2,
+              "ticks": 8,
+              "loop": true
+            },
+            "warn": {
+              "first": 0,
+              "count": 2,
+              "ticks": 3,
+              "loop": true
+            },
+            "swoop": {
+              "first": 0,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "dizzy": {
+              "first": 2,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            }
+          },
+          "z_index": 7
+        }
+      },
+      {
+        "name": "Hitbox",
+        "type": "Area2D",
+        "props": {
+          "shape_x": -11,
+          "shape_y": -14,
+          "shape_w": 22,
+          "shape_h": 30,
+          "layer": 0
+        }
+      },
+      {
+        "name": "Sight",
+        "type": "Area2D",
+        "props": {
+          "shape_x": -90,
+          "shape_y": 16,
+          "shape_w": 180,
+          "shape_h": 150,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": ".",
+      "signal": "hit",
+      "to": ".",
+      "method": "eagle_on_hit"
+    }
+  ]
+}

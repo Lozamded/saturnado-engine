@@ -1,0 +1,5 @@
+build/
+
+# Earlier versions, and the tools that make the sprites from drawings that aren't in this repository
+old/
+/*.py

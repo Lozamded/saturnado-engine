@@ -4,8 +4,9 @@
 
 Un motor de juegos 2D para la Sega Saturn, inspirado en Godot: las escenas son árboles de nodos, los scripts se asignan a
 los nodos y los nodos se comunican con señales. Tiene su propio editor de escritorio y los scripts se escriben en C.
-Funciona sobre libgame2d, de [Janus](https://github.com/cheviman/saturn-fullset). La demo, *Moon Run*, se ha jugado en un
-emulador y en una Saturn real con un SAROO.
+Funciona sobre libgame2d, de [Janus](https://github.com/cheviman/saturn-fullset). La demo es *Turtlo*, un
+juego de plataformas con una tortuga y su tridente. Otra más pequeña, *Moon Run*, se ha jugado en un emulador y en una
+Saturn real con un SAROO.
 
 ## Iniciar el motor
 
@@ -57,11 +58,11 @@ mv .tools/janus-0.1.0-linux-x64 .tools/janus
 **2. Compila el disco:** pulsa **F7** en el editor con la demo abierta, o ejecuta:
 
 ```
-python3 saturnadot.py build demos/moonrun
+python3 saturnadot.py build demos/turtlo
 ```
 
-El disco terminado queda en `demos/moonrun/build/moonrun/`: `moonrun.cue` y `moonrun.iso`. Mantén los dos archivos juntos.
-Puedes borrar `demos/moonrun/build/` cuando quieras: la siguiente compilación lo vuelve a crear.
+El disco terminado queda en `demos/turtlo/build/turtlo/`: `turtlo.cue` y `turtlo.iso`. Mantén los dos archivos juntos.
+Puedes borrar `demos/turtlo/build/` cuando quieras: la siguiente compilación lo vuelve a crear.
 
 ## macOS y Windows
 
@@ -98,19 +99,31 @@ Rename-Item .tools\janus-0.1.0-windows-x64 janus
 
 ## Jugar
 
-**En una Saturn real con un SAROO.** Copia la carpeta `demos/moonrun/build/moonrun` completa dentro de la carpeta `ISO` de la
-tarjeta SD, de modo que la tarjeta tenga `ISO/moonrun/moonrun.cue` e `ISO/moonrun/moonrun.iso`.
+**En una Saturn real con un SAROO.** Copia la carpeta `demos/turtlo/build/turtlo` completa dentro de la carpeta `ISO` de la
+tarjeta SD, de modo que la tarjeta tenga `ISO/turtlo/turtlo.cue` e `ISO/turtlo/turtlo.iso`.
 
-**En tu propio emulador.** Abre `demos/moonrun/build/moonrun/moonrun.cue`.
+**En tu propio emulador.** Abre `demos/turtlo/build/turtlo/turtlo.cue`.
 
 **En el emulador incluido con Janus.** Pon una BIOS extraída de tu propia Saturn en `bios/saturn_bios.bin`, o indica la
 ruta del archivo en `SATURNADOT_BIOS`, y luego ejecuta:
 
 ```
-python3 saturnadot.py run demos/moonrun
+python3 saturnadot.py run demos/turtlo
 ```
 
-**Controles de Moon Run:** izquierda y derecha para caminar, A, B o C para saltar, Start para empezar.
+**Controles de Turtlo:**
+
+| Botones | Qué hace |
+|---|---|
+| Izquierda, derecha | Camina |
+| A o C | Salta; si pulsas poco tiempo, el salto es corto |
+| B | Ataca con el tridente; en el aire, gira con él hacia los dos lados |
+| Arriba + B | Ataca hacia arriba, en el suelo o en el aire |
+| Abajo + B en el aire | Cae sobre el tridente y rebota en lo que golpea |
+| Abajo | Se mete en su caparazón, donde nada le hace daño |
+
+**La otra demo**, `demos/moonrun`, se compila y se juega igual. Sus controles: izquierda y derecha para caminar, A, B o C para
+saltar, Start para empezar.
 
 ## Crear tu propio juego
 
@@ -133,7 +146,7 @@ Janus junto a esta carpeta, o su ruta en `SATURNADOT_JANUS_SOURCE`:
 
 ```
 git clone https://github.com/cheviman/saturn-fullset ../saturn-fullset
-python3 saturnadot.py sim demos/moonrun --frames 90 --png frame.png
+python3 saturnadot.py sim demos/turtlo --frames 90 --png frame.png
 python3 -m unittest discover -s tests       # las pruebas del propio motor
 ```
 
@@ -374,4 +387,5 @@ Las velocidades se miden en píxeles por fotograma, no por segundo.
 
 ## Licencia
 
-[MIT](LICENSE). Janus se descarga aparte y tiene sus propias licencias, indicadas en su `LICENSES.md`.
+[MIT](LICENSE). Los tiles y fondos de Turtlo tienen sus propios autores y licencias, en su
+[CREDITS.md](demos/turtlo/CREDITS.md). Janus se descarga aparte y tiene sus propias licencias, indicadas en su `LICENSES.md`.

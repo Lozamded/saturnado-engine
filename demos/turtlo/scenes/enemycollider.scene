@@ -1,0 +1,10 @@
+{
+  "root": {
+    "name": "EnemyCollider",
+    "type": "Area2D",
+    "props": {
+      "groups": "enemycollider"
+    }
+  },
+  "connections": []
+}

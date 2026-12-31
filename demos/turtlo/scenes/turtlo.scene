@@ -1,0 +1,125 @@
+{
+  "root": {
+    "name": "Turtlo",
+    "type": "CharacterBody2D",
+    "script": "scripts/turtlo.c",
+    "props": {
+      "shape_x": -7,
+      "shape_y": -15,
+      "shape_w": 14,
+      "shape_h": 30,
+      "groups": "player"
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "y": -13,
+          "texture": "assets/sprites/turtlo.png",
+          "frame_w": 72,
+          "frame_h": 56,
+          "autoplay": "idle",
+          "animations": {
+            "idle": {
+              "first": 0,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "walk": {
+              "first": 1,
+              "count": 4,
+              "ticks": 7,
+              "loop": true
+            },
+            "jump": {
+              "first": 7,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "attack": {
+              "first": 7,
+              "count": 2,
+              "ticks": 6,
+              "loop": false
+            },
+            "hurt": {
+              "first": 9,
+              "count": 2,
+              "ticks": 7,
+              "loop": true
+            },
+            "fall": {
+              "first": 11,
+              "count": 1,
+              "ticks": 8,
+              "loop": true
+            },
+            "new": {
+              "frames": [],
+              "ticks": 8,
+              "loop": true
+            },
+            "air_attack": {
+              "first": 12,
+              "count": 4,
+              "ticks": 3,
+              "loop": true
+            },
+            "up_attack": {
+              "first": 23,
+              "count": 4,
+              "ticks": 4,
+              "loop": false
+            },
+            "down_attack": {
+              "first": 27,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "down_land": {
+              "first": 28,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            },
+            "crouch": {
+              "first": 16,
+              "count": 7,
+              "ticks": 3,
+              "loop": false
+            },
+            "stand_up": {
+              "frames": [
+                21,
+                20,
+                19,
+                16
+              ],
+              "ticks": 2,
+              "loop": false
+            }
+          },
+          "z_index": 10
+        }
+      },
+      {
+        "name": "Fork",
+        "type": "Area2D",
+        "props": {
+          "x": 24,
+          "shape_x": -12,
+          "shape_y": -14,
+          "shape_w": 24,
+          "shape_h": 16,
+          "layer": 0,
+          "mask": 2
+        }
+      }
+    ]
+  },
+  "connections": []
+}

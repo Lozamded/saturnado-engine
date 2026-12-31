@@ -1227,7 +1227,7 @@ class Projects(unittest.TestCase):
     def test_a_damaged_list_starts_again(self):
         self.config.parent.mkdir()
         self.config.write_text("[1")
-        self.assertEqual(ProjectList(self.config).folders, [ROOT / "demos/moonrun"])
+        self.assertEqual(ProjectList(self.config).folders, [ROOT / "demos/turtlo"])
 
 
 if __name__ == "__main__":

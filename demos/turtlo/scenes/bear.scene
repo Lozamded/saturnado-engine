@@ -1,0 +1,60 @@
+{
+  "root": {
+    "name": "Bear",
+    "type": "CharacterBody2D",
+    "script": "scripts/bear.c",
+    "props": {
+      "shape_x": -9,
+      "shape_y": -14,
+      "shape_w": 18,
+      "shape_h": 30,
+      "layer": 2
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/sprites/bear.png",
+          "frame_w": 32,
+          "frame_h": 32,
+          "autoplay": "walk",
+          "animations": {
+            "walk": {
+              "first": 0,
+              "count": 2,
+              "ticks": 12,
+              "loop": true
+            },
+            "scared": {
+              "first": 2,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            }
+          },
+          "z_index": 5
+        }
+      },
+      {
+        "name": "Hitbox",
+        "type": "Area2D",
+        "props": {
+          "shape_x": -7,
+          "shape_y": -10,
+          "shape_w": 14,
+          "shape_h": 24,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": ".",
+      "signal": "hit",
+      "to": ".",
+      "method": "bear_on_hit"
+    }
+  ]
+}

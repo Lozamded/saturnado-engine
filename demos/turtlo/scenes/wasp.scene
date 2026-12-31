@@ -1,0 +1,60 @@
+{
+  "root": {
+    "name": "Wasp",
+    "type": "CharacterBody2D",
+    "script": "scripts/wasp.c",
+    "props": {
+      "shape_x": -8,
+      "shape_y": -10,
+      "shape_w": 16,
+      "shape_h": 25,
+      "layer": 2
+    },
+    "children": [
+      {
+        "name": "Sprite",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "texture": "assets/sprites/wasp.png",
+          "frame_w": 32,
+          "frame_h": 32,
+          "autoplay": "fly",
+          "animations": {
+            "fly": {
+              "first": 0,
+              "count": 2,
+              "ticks": 4,
+              "loop": true
+            },
+            "dizzy": {
+              "first": 2,
+              "count": 1,
+              "ticks": 1,
+              "loop": true
+            }
+          },
+          "z_index": 6
+        }
+      },
+      {
+        "name": "Hitbox",
+        "type": "Area2D",
+        "props": {
+          "shape_x": -6,
+          "shape_y": -9,
+          "shape_w": 12,
+          "shape_h": 22,
+          "layer": 0
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": ".",
+      "signal": "hit",
+      "to": ".",
+      "method": "wasp_on_hit"
+    }
+  ]
+}
