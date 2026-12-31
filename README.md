@@ -30,7 +30,8 @@ pip install -r requirements.txt
 > **Note:** some systems don't need it. Debian, Ubuntu and similar have these packages of their own, so there you can skip
 > this step and run `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets` instead.
 
-To import MP3, OGG and other sounds, install FFmpeg too: `sudo apt install ffmpeg`. The rest works without it.
+To import MP3, OGG and other sounds, install FFmpeg too: `sudo apt install ffmpeg`. The rest works without it, but for a
+game whose music is compressed.
 
 **3. Start it:**
 
@@ -181,9 +182,9 @@ It is a copy: later changes to one don't reach the other. For that, use **Save a
 
 ## Manage the assets
 
-The **Assets** tab has the project's pictures (PNG) and sounds (WAV; [others are converted](#import-sounds)). Choose one to see its size, its colours and which nodes use it.
+The **Assets** tab has the project's pictures (PNG) and sounds (WAV, or OGG for music; [others are converted](#import-sounds-and-music)). Choose one to see its size, its colours and which nodes use it.
 
-- **Add files**: press **Import...**, or drop them on the list from the file manager. They are copied into the project.
+- **Add files**: press **Import > Pictures and sounds...**, here or in the top bar, or drop them on the list from the file manager. They are copied into the project.
 - **Folders**: **New folder** makes one. Drag a file to it, or right click the file and choose **Move to**.
 - **Right click** a file to open, duplicate, rename, move or delete it. **F2**, **Ctrl+D** and **Del** work too, for the file if this
   list was clicked last, and for the node if not.
@@ -192,19 +193,33 @@ The **Assets** tab has the project's pictures (PNG) and sounds (WAV; [others are
 What is renamed or moved here, folders too, the scenes follow. If you move files with the file manager instead, the scenes
 lose them, and the tab says which: **Find them** looks for them by name in the other folders, and the scenes use those.
 
-## Import sounds
+## Import sounds and music
 
-**Sound > Import sounds...** takes MP3, OGG, WAV, FLAC and other files from the PC and makes them into what the Saturn plays:
-a mono WAV. Your files stay as they are. It needs FFmpeg.
+**Import > Sounds and music...**, in the top bar or the **Assets** tab, takes MP3, OGG, WAV, FLAC and other files from the PC and
+makes them into what the Saturn plays. Your files stay as they are. It needs FFmpeg.
 
 1. Choose one or more files. The window shows each one's shape, and in grey what is left out.
 2. Set where it starts and ends, its fade out and its quality. **Listen** plays it as it will be.
 3. Look at its size: all the sounds of a scene share about 500 KB. That is 11 seconds at 22,050 Hz and 16 bits, or 45 at the
-   smallest quality, so a whole song doesn't fit.
+   smallest quality. A longer one starts as **Music**.
 4. Press **Import**, and choose it in an AudioPlayer's **sound**.
 
+**Music** is a track of the disc, as in a CD: it can be long, in stereo, and takes none of the sound memory. An AudioPlayer plays it
+as any sound, with these differences:
+
+- One plays at a time, and it stops when the scene changes.
+- With **loop**, there is a short silence before it starts again.
+- It has to last 4 seconds or more, and takes about 10 MB of the disc a minute. A CD has room for some 70 minutes.
+- The disc has more files, so copy its whole folder.
+
+**Compression** keeps the music's file small in the project, and in git: a 2:20 song goes from 24 MB to about 3. It is then an OGG,
+which the build takes back to what the disc needs, so whoever builds the game needs FFmpeg. The disc takes the same and the
+game runs the same. To compress a song that is in the project, right click it and choose **Convert...**: the scenes follow.
+
+A mono WAV is a sound. An OGG, or a stereo WAV of 44,100 Hz and 16 bits, is music.
+
 The same window opens when you drop such a file on the **Assets** tab. A WAV that the Saturn plays as it is gets copied with no
-question. To cut or shrink a sound of the project, choose it there and use **Sound > Convert the sound chosen...**
+question. To cut or shrink a sound of the project, right click it there and choose **Convert...**
 
 ## Rename files
 
@@ -338,6 +353,17 @@ A **ProgressBar** is a bar that fills up from **min_value** to **max_value**. In
 `demos/turtlo/scenes/hud.scene` is an example with pictures: a shell for each health point, and the lives. Turtlo sends the signal
 `health_changed`, and the level connects it to the HUD, so neither has to know where the other is.
 
+## Rain, dust and sparks
+
+A **CPUParticles2D** throws many small squares or lines: rain, snow, dust, sparks. They are one node, so 60 drops take no more nodes
+than one, and each costs about a line's drawing. The view shows them still, and the dotted box is where they begin.
+
+- **Rain**: an **emission_w** as wide as the screen, placed over its top, **direction** 90 (down), **shape** line, and **preprocess**
+  so that it is already falling. Two nodes, one with smaller and darker drops and a lower **z_index**, look deeper.
+- **A burst**: **one_shot** and **explosive** on, **emitting** off, and in a script `particles_restart($("Sparks"))`.
+
+`demos/turtlo/scenes/rain.scene` is an example, which the game over uses. They move with their node, and touch nothing.
+
 ## A project
 
 | | |
@@ -348,7 +374,7 @@ A **ProgressBar** is a bar that fills up from **min_value** to **max_value**. In
 | `assets/` | PNG and WAV |
 
 Nodes: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D, ProgressBar. Their properties are in `saturnadot_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D, ProgressBar, CPUParticles2D. Their properties are in `saturnadot_tools/nodes.py`.
 
 A CharacterBody2D, a StaticBody2D and an Area2D each have their box in them: there is no CollisionShape2D to add.
 
@@ -397,11 +423,13 @@ void _process(Node *self)       /* every frame */
 | `_ready`, `_process`, `_exit_tree` | the same names, with `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
 | `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` It is NULL if none is chosen, and once it is freed |
+| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Its path, chosen in the inspector from the project's scenes |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |
 | `scene.instantiate()` + `add_child` | `spawn(parent, &scene_coin, x, y)` |
 | `queue_free()`, `change_scene_to_packed` | `queue_free(self)`, `change_scene(&scene_level)` |
+| `change_scene_to_file(next_scene)` | `change_scene_to_file(me->next_scene)`, or with the path: `change_scene_to_file("scenes/level.scene")` |
 | `died.emit()`, `connect` | `emit(SIGNAL_DIED)`, `signal_connect(...)` |
 | `await get_tree().create_timer(2).timeout` | `after(self, 120, function)` |
 | `move_and_slide()`, `is_on_floor()` | `move_and_slide(self)`, `self->body.on_floor` |

@@ -119,17 +119,24 @@ class ScriptInfo:
         self.exports = []
         for kind, field, default in re.findall(
                 r"\bEXPORT\(\s*(Node\s*\*|\w+)\s*,\s*(\w+)\s*,\s*((?:[^()]|\([^()]*\))+?)\s*\)\s*;", text):
-            kinds = {"int": "int", "fx": "fixed", "bool": "bool", "Node*": "node"}
+            kinds = {"int": "int", "fx": "fixed", "bool": "bool", "Node*": "node", "ScenePath": "scene"}
             kind = "".join(kind.split())
             if kind not in kinds:
-                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int, an fx, a bool or a Node *")
+                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int, an fx, a bool, a Node * or a ScenePath")
             if kind == "bool" and default not in ("true", "false"):
                 raise ProjectError(f"{path}: EXPORT(bool, {field}, {default}): true or false")
             if kind == "Node*" and default != "NULL":
                 raise ProjectError(f"{path}: EXPORT(Node *, {field}, NULL): the node is chosen in the inspector")
+            if kind == "ScenePath":
+                if not re.fullmatch(r'"[^"]*"', default):
+                    raise ProjectError(f'{path}: EXPORT(ScenePath, {field}, {default}): a scene\'s path, as "scenes/main.scene"')
+                default = default[1:-1]
             self.exports.append(dict(name=field, kind=kinds[kind], text=default))
         if len(self.exports) != len(re.findall(r"\bEXPORT\(", text)):
-            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, fx, bool or Node *, name, value);")
+            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, fx, bool, Node * or ScenePath, name, value);")
+        # The scenes it names as strings: the build looks whether they are there.
+        self.scenes = {e["text"] for e in self.exports if e["kind"] == "scene"}
+        self.scenes |= set(re.findall(r'\bchange_scene_to_file\(\s*"([^"]*)"\s*\)', text))
         self.signals = re.findall(r"\bSIGNAL\(\s*(\w+)\s*\)", text)
         self.groups = sorted({g.lower() for g in re.findall(r"\bGROUP_(\w+)", text)})
         self.callbacks, self.functions, self.prototypes, self.defined = [], [], {}, set()
@@ -153,7 +160,7 @@ class ScriptInfo:
 FILE_PROPS = {name for props in nodes.TYPES.values() for name, p in props.items() if p["kind"] in ("image", "wav")}
 
 
-ASSET_KINDS = (".png", ".wav")
+ASSET_KINDS = (".png", ".wav", ".ogg")       # an OGG is music, kept small
 
 
 def file_name(name):
@@ -184,6 +191,10 @@ def scene_renamed(scene, old, new):
                 if holder.get(key) == old:
                     holder[key] = new
                     found = True
+        for name, value in node.get("exports", {}).items():     # a script's EXPORT(ScenePath, ...)
+            if value == old and old.endswith(".scene"):
+                node["exports"][name] = new
+                found = True
         stack += node.get("children", [])
     return found
 
@@ -276,7 +287,7 @@ class Project:
                     raise ProjectError(f"{path} has the same name in C, scene_{symbol(new)}")
             for file in sorted((self.folder / "scripts").rglob("*.[ch]")):
                 text = file.read_bytes().decode("utf-8")
-                changed = re.sub(rf"\bscene_{symbol(old)}\b", f"scene_{symbol(new)}", text)
+                changed = re.sub(rf"\bscene_{symbol(old)}\b", f"scene_{symbol(new)}", text).replace(f'"{old}"', f'"{new}"')
                 if changed != text:
                     writes[file.relative_to(self.folder).as_posix()] = changed
         source.rename(target)

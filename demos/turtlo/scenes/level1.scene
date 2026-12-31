@@ -352,6 +352,15 @@
       {
         "name": "Hud",
         "instance": "scenes/hud.scene"
+      },
+      {
+        "name": "AudioPlayer",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/music/In_The_Forest.ogg",
+          "autoplay": true,
+          "loop": true
+        }
       }
     ],
     "props": {}

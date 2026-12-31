@@ -1,11 +1,13 @@
 """Compiles a project's scenes to C tables and says what its assets take of the Saturn's memory."""
 import io
 import json
+import wave
 from pathlib import Path
 
 from PIL import Image
 
 from . import nodes
+from .audio import TRACK_LEAST, is_music, is_ogg, is_track
 from .project import CALLBACKS, IDENTIFIER, ProjectError, symbol
 
 VDP1_FRAMES = 442336 - 3552      # game2d.h: VDP1 VRAM for frames, less the font
@@ -15,6 +17,7 @@ MAPS_MAX = 4
 LINE_MAPS = 2       # the first ones have line scroll
 MAPS_RAM_WARN = 500 * 1024
 PALETTES_256_MAX = 4
+TRACKS_MAX = 98     # a disc's, less the program's
 
 
 def c_string(text):
@@ -46,6 +49,7 @@ class Compiler:
         self.maps = {}
         self.map_info = []
         self.sounds = {}
+        self.music = {}             # path: its track of the disc, from 2, as 1 is the program
         self.scene_report = []
         self.map_cells = {}
         self.warnings = []
@@ -165,7 +169,22 @@ class Compiler:
             raise ProjectError(f"{where}: no sound chosen")
         if not (self.project.folder / path).is_file():
             raise ProjectError(f"{where}: {path}: not found")
-        return self.sounds.setdefault(path, len(self.sounds))
+        try:
+            if is_ogg(path):
+                stereo, right = True, is_music(self.project.folder / path)
+            else:
+                with wave.open(str(self.project.folder / path)) as sound:
+                    stereo, right = sound.getnchannels() != 1, is_track(sound)
+        except (OSError, EOFError, wave.Error):
+            stereo = False          # satasset says what is wrong with it
+        if not stereo:
+            return self.sounds.setdefault(path, len(self.sounds)), 0
+        if not right:
+            raise ProjectError(f"{where}: {path}: a sound has to be mono, and music an OGG, or stereo, 44100 Hz, 16 bits, of {TRACK_LEAST} "
+                               "seconds or more: right click it in the Assets tab and choose Convert...")
+        if path not in self.music and len(self.music) == TRACKS_MAX:
+            raise ProjectError(f"{where}: a disc has room for {TRACKS_MAX} tracks of music")
+        return 0, self.music.setdefault(path, len(self.music) + 2)
 
     # Scenes
 
@@ -376,13 +395,22 @@ class Compiler:
             data = ("BarDef", ", ".join(str(get(k)) for k in ("min_value", "max_value", "value", "width", "height"))
                     + f", FILL_{get('fill_mode').upper()}, {get('border')}, "
                     + ", ".join(c_color(get(k)) for k in ("color", "background", "border_color")))
+        elif kind == "CPUParticles2D":
+            if get("speed_min") > get("speed_max"):
+                raise ProjectError(f"{where}: its speed_min, {get('speed_min')}, is more than its speed_max, {get('speed_max')}")
+            data = ("ParticlesDef", ", ".join([
+                str(get("amount")), str(get("lifetime")), *(flag(k) for k in ("emitting", "one_shot", "explosive", "preprocess")),
+                "true" if get("shape") == "line" else "false", str(get("emission_w")), str(get("emission_h")),
+                *(str(fixed(get(k))) for k in ("direction", "spread", "speed_min", "speed_max", "gravity_x", "gravity_y")),
+                str(get("size")), c_color(get("color"))]))
         elif kind in ("CharacterBody2D", "StaticBody2D", "Area2D"):
             data = ("ShapeDef", ", ".join(str(get(k)) for k in
                     ("shape_x", "shape_y", "shape_w", "shape_h", "layer", "mask")))
         elif kind == "Timer":
             data = ("TimerDef", f"{get('frames')}, {flag('one_shot')}, {flag('autostart')}")
         elif kind == "AudioPlayer":
-            data = ("AudioDef", f"{self.sound(get('sound'), where)}, {get('volume')}, {flag('loop')}, {flag('autoplay')}")
+            sound, track = self.sound(get("sound"), where)
+            data = ("AudioDef", f"{sound}, {get('volume')}, {flag('loop')}, {flag('autoplay')}, {track}")
         if data:
             tables.append(f"static const {data[0]} {ident}_data = {{ {data[1]} }};")
 
@@ -397,11 +425,16 @@ class Compiler:
                 if name not in names:
                     raise ProjectError(f"{where}: {node['script']} doesn't export {name!r}")
                 i = names.index(name)
-                if (info.exports[i]["kind"] == "node") != isinstance(value, str):
+                of = info.exports[i]["kind"]
+                if (of in ("node", "scene")) != isinstance(value, str) or (
+                        value and of != "bool" and isinstance(value, str) and (of == "scene") != value.endswith(".scene")):
                     raise ProjectError(f"{where}: {name} is {value!r}, and {node['script']} has another type for it now: "
                                        "choose it again")
                 if value == "":
                     continue                    # no node
+                if of == "scene":
+                    exports.append(f"{{ {i}, {self.scene_number(value, f'{where}: {name}')} }}")
+                    continue
                 if isinstance(value, str):      # its number, once they all have one
                     mark = f"@{len(self.given)}@"
                     self.given.append((len(tables), mark, where, name, value))
@@ -415,6 +448,12 @@ class Compiler:
                 f"{ident + '_exports' if exports else 'NULL'}, {len(exports)}, {groups:#x} }}")
 
     # The files
+
+    def scene_number(self, path, where):
+        paths = self.project.scene_paths()
+        if path not in paths:
+            raise ProjectError(f"{where} is the scene {path!r}, and the project has {', '.join(paths)}")
+        return paths.index(path)
 
     def compile(self):
         self.out.mkdir(parents=True, exist_ok=True)
@@ -434,6 +473,8 @@ class Compiler:
             raise ProjectError("more than 32 input actions")
 
         for file, info in self.project.scripts.items():
+            for path in sorted(info.scenes):
+                self.scene_number(path, f"{file}: one of its scenes")
             for group in info.groups:
                 if group not in self.groups:
                     self.warnings.append(f"{file}: no node is in the group {group!r}: is it written the same in the inspector?")
@@ -485,10 +526,11 @@ class Compiler:
         sounds = table("const SoundAsset *const", "sounds", [f"&{s}_asset" for s in sound_names])
         buttons = table("const uint32_t", "actions",
                         [" | ".join(f"BUTTON_{b}" for b in bs) for bs in actions.values()])
+        scenes = table("const SceneFile", "scenes", [f"{{ {c_string(p)}, &scene_{s} }}" for p, s in zip(paths, symbols)])
         code += [
             "static const Project project = {",
-            f"\t&scene_{symbol(settings['main_scene'])}, {textures}, {maps}, {sounds}, {buttons},",
-            f"\t{len(self.texture_info)}, {len(self.map_info)}, {len(sound_names)}, {len(actions)},",
+            f"\t&scene_{symbol(settings['main_scene'])}, {textures}, {maps}, {sounds}, {buttons}, {scenes},",
+            f"\t{len(self.texture_info)}, {len(self.map_info)}, {len(sound_names)}, {len(actions)}, {len(paths)},",
             f"\t{c_color(settings.get('background', [0, 0, 0]))}", "};", "",
             "int", "main(void)", "{", "\tsaturnadot_run(&project);", "}", ""]
         write_if_changed(self.out / "project.c", "\n".join(code))
@@ -531,7 +573,9 @@ class Compiler:
             lines.append(f"static const Export {name}_exports[] = {{")
             for e in info.exports:
                 value = {"fixed": f"FX({e['text']})", "node": "0"}.get(e["kind"], f"({e['text']})")
-                kind = {"bool": "EXPORT_BOOL", "node": "EXPORT_NODE"}.get(e["kind"], "EXPORT_NUMBER")
+                if e["kind"] == "scene":
+                    value = self.scene_number(e["text"], f"{path}: {e['name']}")
+                kind = {"bool": "EXPORT_BOOL", "node": "EXPORT_NODE", "scene": "EXPORT_SCENE"}.get(e["kind"], "EXPORT_NUMBER")
                 lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {kind}, {value} }},")
             lines += ["\t{ NULL, 0, 0, 0 }", "};"]
         ready, process, leave = (c if c in info.callbacks else "NULL" for c in CALLBACKS)

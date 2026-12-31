@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import sys
@@ -20,7 +21,7 @@ from PySide6.QtGui import (  # noqa: E402
     QColor, QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QWheelEvent)
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
-from saturnadot_tools import fit, icons, nodes, sounds  # noqa: E402
+from saturnadot_tools import audio, fit, icons, nodes, sounds  # noqa: E402
 from saturnadot_tools.build import build  # noqa: E402
 from saturnadot_tools.compiler import Compiler  # noqa: E402
 from saturnadot_tools.editor import ResizeMap, Window  # noqa: E402
@@ -823,10 +824,13 @@ class Editor(unittest.TestCase):
     def test_the_menus_have_everything_and_the_tile_tools_come_with_a_map(self):
         window = self.window
         menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
-        self.assertEqual(list(menus), ["Scene", "Edit", "Project", "Sound", "Build", "View"])
+        self.assertEqual(list(menus), ["Scene", "Edit", "Project", "Import", "Build", "View"])
         keys = [a.shortcut().toString() for m in menus.values() for a in m.actions() if not a.shortcut().isEmpty()]
         self.assertEqual(sorted(keys), sorted(["Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+C", "Ctrl+V", "Ctrl+D", "F2", "Del",
                                                "Ctrl+Up", "Ctrl+Down", "F5", "F7"]))
+        window.import_menu.aboutToShow.emit()
+        self.assertEqual([a.text() for a in window.import_menu.actions() if a.text()],
+                         ["Pictures and sounds...", "Sounds and music...", "Convert the sound chosen..."])
         window.project_menu_fill()
         self.assertIn("Project settings...", [a.text() for a in window.project_menu.actions()])
         self.assertEqual({a.text() for a in menus["View"].actions()}, {"Files", "Scene tree", "Node", "Output", "Sprite frames"})
@@ -1074,6 +1078,23 @@ class Editor(unittest.TestCase):
             self.assertFalse([name for name in old if f"/{name}" in text], path)
         build(project, "host", lambda _: None)
 
+    def test_a_scripts_scene_is_chosen_in_a_list(self):
+        script = self.folder / "scripts/player.c"
+        script.write_text(re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(ScenePath, next, "scenes/title.scene");', script.read_text()))
+        window = self.window
+        window.project.reload_scripts()
+        window.open("scenes/player.scene")
+        window.select(())
+        field = window.fields["export.next"]
+        self.assertEqual([field.itemText(i) for i in range(field.count())], window.project.scene_paths())
+        self.assertEqual(field.currentText(), "scenes/title.scene")
+        field.setCurrentText("scenes/coin.scene")
+        self.assertEqual(window.document.node()["exports"]["next"], "scenes/coin.scene")
+        window.select(())
+        self.assertEqual(window.fields["export.next"].currentText(), "scenes/coin.scene")
+        window.edit(window.document.undo)
+        self.assertNotIn("next", window.document.node().get("exports", {}))
+
     def test_a_rename_never_overwrites(self):
         before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
         for path, name, why in (("scenes/coin.scene", "crab", "exists already"), ("assets/coin.png", "flag", "exists"),
@@ -1222,6 +1243,12 @@ class Editor(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg isn't installed")
     def test_sounds_of_the_pc_are_converted(self):
         assets, gone = self.window.assets, self.trash()
+
+        def pick(name):
+            assets.import_menu_fill(assets.import_menu)
+            return next(a for a in assets.import_menu.actions() if a.text() == name)
+        assets.select("assets/coin.png")
+        self.assertFalse(pick("Convert the sound chosen...").isEnabled())
         # One that the Saturn plays as it is goes in with no question.
         ready = self.wav("ready.wav", (.1, 9000), rate=22050, channels=1)
         self.assertEqual(assets.add([ready], "assets"), ["assets/ready.wav"])
@@ -1235,9 +1262,9 @@ class Editor(unittest.TestCase):
         def both(shown):
             ok = shown.buttons.button(QDialogButtonBox.Ok)
             self.assertAlmostEqual(shown.sounds[0].size() / 2 / 22050, .21, delta=.01)
-            self.assertIn("To change first: song.ogg", shown.note.text())
-            self.assertFalse(ok.isEnabled())
             shown.files.setCurrentRow(1)
+            self.assertTrue(shown.current.music)        # too long for a sound
+            shown.quality.setCurrentIndex(0)
             self.assertIn("11 seconds at most", shown.note.text())
             shown.end.setValue(5)
             shown.quality.setCurrentIndex(3)
@@ -1248,7 +1275,7 @@ class Editor(unittest.TestCase):
             shown.accept()
         errors = self.in_dialog(both)
         with mock.patch("saturnadot_tools.assets.QFileDialog.getOpenFileNames", return_value=([str(hit), str(song)], "")):
-            assets.sound_choose()
+            pick("Sounds and music...").trigger()
         self.assertEqual(errors, [])
         self.assertEqual(hit.read_bytes(), original)
         rate, bits, channels, dots = self.read(self.folder / "assets/big_hit.wav")
@@ -1260,6 +1287,23 @@ class Editor(unittest.TestCase):
         self.assertEqual((rate, bits, channels), (11025, 8, 1))
         self.assertAlmostEqual(len(dots) / rate, 5, delta=.02)
         self.assertGreater(max(dots), 100)
+        # A whole song is music: stereo, for a track of the disc.
+        errors = self.in_dialog(lambda shown: shown.accept())
+        assets.add([song], "assets")
+        self.assertEqual(errors, [])
+        rate, bits, channels, dots = self.read(self.folder / "assets/song.wav")
+        self.assertEqual((rate, bits, channels), (44100, 16, 2))
+        self.assertAlmostEqual(len(dots) / 2 / rate, 20, delta=.05)
+        self.assertTrue(audio.is_music(self.folder / "assets/song.wav"))
+        self.assertIn("music: a track of the disc", assets.known["assets/song.wav"][3])
+
+        def short(shown):
+            shown.quality.setCurrentIndex(sounds.MUSIC + 1)
+            self.assertIn("4 seconds at least", shown.note.text())
+            shown.reject()
+        errors = self.in_dialog(short)
+        assets.add([hit], "assets")
+        self.assertEqual(errors, [])
         # One of the project, made smaller: the old one goes to the trash.
         assets.select("assets/big_hit.wav")
 
@@ -1268,7 +1312,7 @@ class Editor(unittest.TestCase):
             shown.accept()
         errors = self.in_dialog(smaller)
         with self.answer(QMessageBox.Yes):
-            assets.sound_again()
+            pick("Convert the sound chosen...").trigger()
         self.assertEqual((errors, gone), ([], ["big_hit.wav"]))
         self.assertEqual(self.read(self.folder / "assets/big_hit.wav")[:3], (22050, 8, 1))
         # Cancelled, nothing goes in.
@@ -1283,6 +1327,32 @@ class Editor(unittest.TestCase):
             self.window.file_choose("sound", "wav")
         self.assertEqual(errors, [])
         self.assertEqual(self.window.document.node()["props"]["sound"], "assets/hop.wav")
+        with mock.patch("saturnadot_tools.editor.QFileDialog.getOpenFileName",
+                        return_value=(str(self.folder / "assets/song.wav"), "")):       # music of the project, as it is
+            self.window.file_choose("sound", "wav")
+        self.assertEqual(self.window.document.node()["props"]["sound"], "assets/song.wav")
+        # Compressed: a small OGG in its place, and the scene follows, open and in its file.
+        self.window.save()
+        large, before = (self.folder / "assets/song.wav").stat().st_size, len(gone)
+        assets.select("assets/song.wav")
+
+        def pack(shown):
+            self.assertTrue(shown.packed.isEnabled())
+            shown.packed.setCurrentIndex(2)
+            self.assertIn("MB in the project", shown.note.text())
+            shown.quality.setCurrentIndex(0)
+            self.assertFalse(shown.packed.isEnabled())      # it's for music
+            shown.quality.setCurrentIndex(sounds.MUSIC + 1)
+            shown.accept()
+        errors = self.in_dialog(pack)
+        pick("Convert the sound chosen...").trigger()
+        self.assertEqual((errors, gone[before:]), ([], ["song.wav"]))
+        song_ogg = self.folder / "assets/song.ogg"
+        self.assertLess(song_ogg.stat().st_size * 5, large)
+        self.assertAlmostEqual(audio.ogg_seconds(song_ogg), 20, delta=.05)
+        self.assertIn("compressed here", assets.known["assets/song.ogg"][3])
+        self.assertEqual(self.window.document.node()["props"]["sound"], "assets/song.ogg")
+        self.assertIn("assets/song.ogg", (self.folder / "scenes/player.scene").read_text())
         broken = self.temporary / "broken.mp3"
         broken.write_text("not a sound")
         with self.assertRaisesRegex(ProjectError, "can't be read as sounds:\nbroken.mp3"):

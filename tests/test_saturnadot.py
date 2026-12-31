@@ -1,7 +1,9 @@
 """python3 -m unittest discover -s tests   (from this folder; about ten seconds)"""
 import json
+import math
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -12,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from PIL import Image
 
-from saturnadot_tools import build, nodes, preview  # noqa: E402
+from saturnadot_tools import audio, build, nodes, preview  # noqa: E402
 from saturnadot_tools.compiler import Compiler  # noqa: E402
 from saturnadot_tools.project import Project, ProjectError, new_project, scene_text  # noqa: E402
 
@@ -68,39 +70,38 @@ class Demo(unittest.TestCase):
         self.assertLessEqual({8, 23, 24, 25, 26, 12, 13, 14, 15, 27, 28, 22}, played)
 
     def test_turtlo_loses_shells_and_lives_and_the_game(self):
-        """Walking right into every enemy: the HUD tells it, and after the last life, GAME OVER and the title."""
+        """Walking right into every enemy: the HUD tells it, and after the last life, GAME OVER, until START."""
         program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
         seen, began, frame, leaving = [], [], [], []
         for line in build.simulate(program, 4500, "2 1 START\n5 1 RIGHT\n"):
             if not line.startswith("endFrame"):
                 frame.append(line)
                 continue
-            title = any("Press Start" in call for call in frame)
+            title = any("Press Start" in call and "try Again" not in call for call in frame)
             leaving.append(any(re.match(r"drawSpriteFrame \d+ (29|30) ", call) for call in frame))
             shells = [int(m[1]) for call in frame if (m := re.match(r"drawSpriteFrame \d+ (\d+) (?:16|50|84) 12 0$", call))]
             lives = [int(m[1]) for call in frame if (m := re.match(r"drawSpriteFrame \d+ (\d+) 284 15 0$", call))]
-            over = any(re.match(r"drawSpriteFrame \d+ 0 72 20 0$", call) for call in frame)
+            over = any("try Again" in call for call in frame)
             now = "title" if title else "over" if over else (lives[0], shells.count(0)) if lives and len(shells) == 3 else None
             if now and (not seen or seen[-1] != now):
                 seen.append(now)
                 began.append(int(line.split()[1]))
             frame = []
         # He may fall with shells left, but never skips one, nor a life.
-        self.assertEqual((seen[0], seen[1], seen[-3:]), ("title", (4, 3), [(0, 0), "over", "title"]), seen)
-        self.assertEqual(began[-1] - began[-2], 300)
+        self.assertEqual((seen[0], seen[1], seen[-2:]), ("title", (4, 3), [(0, 0), "over"]), seen)
         # Each last hit has him leave the view, his eyes out.
-        self.assertEqual(sum(b and not a for a, b in zip(leaving, leaving[1:])), sum(now[1] == 0 for now in seen[1:-3]))
-        self.assertEqual(sorted({life for life, _ in seen[1:-3]}), [1, 2, 3, 4])
-        for before, after in zip(seen[1:-3], seen[2:-3]):
+        self.assertEqual(sum(b and not a for a, b in zip(leaving, leaving[1:])), sum(now[1] == 0 for now in seen[1:-2]))
+        self.assertEqual(sorted({life for life, _ in seen[1:-2]}), [1, 2, 3, 4])
+        for before, after in zip(seen[1:-2], seen[2:-2]):
             self.assertIn(after, ((before[0], before[1] - 1), (before[0] - 1, 3)), seen)
-        # START leaves it sooner, but not at once, and the same press doesn't leave the title too.
-        over = began[-2]
-        lines = build.simulate(program, over + 100, f"2 1 START\n5 1 RIGHT\n{over + 10} 1 START\n{over + 12} 1 X\n"
-                                                    f"{over + 60} 1 START\n{over + 62} 1 X\n")
+        # START leaves it, for the game again.
+        over = began[-1]
+        lines = build.simulate(program, over + 100, f"2 1 START\n5 1 RIGHT\n{over + 10} 1 X\n{over + 60} 1 START\n{over + 62} 1 X\n")
         frames = "\n".join(lines).split("endFrame")
-        title = [i + 1 for i, text in enumerate(frames) if "Press Start" in text and i > over]
-        self.assertIn(title[0] - over, (60, 61, 62))
-        self.assertFalse(any(re.search(r"drawSpriteFrame \d+ \d+ 16 12 0", text) for text in frames[title[0]:]))
+        shown = [i + 1 for i, text in enumerate(frames) if "try Again" in text]
+        self.assertTrue(over + 50 < shown[-1] <= over + 61)
+        self.assertGreater(frames[over + 30].count("drawLine"), 40)         # it rains
+        self.assertEqual(frames[over + 80].count("drawLine"), 0)
 
     def test_turtlo_falls_off_the_level_and_only_his_mace_comes_up(self):
         folder = Path(tempfile.mkdtemp())
@@ -273,6 +274,62 @@ void _ready(Node *self) { progress_set_value($("Set"), 99); }
         self.assertIn((1, 141, 50, 10), drawn)
         with self.assertRaisesRegex(ProjectError, "less than its max_value"):
             self.scene_lines([bar("Wrong", 0, min_value=10)])
+
+    def particles(self, script="", frames=20, **props):
+        """The particles drawn in each frame: (x0, y0, x1, y1) of a line, (x, y, width, height) of a square."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", "game")
+        root = {"name": "Main", "type": "Node2D", "children": [
+            {"name": "Rain", "type": "CPUParticles2D", "props": {"x": 160, "y": 100, "gravity_y": 0, **props}}]}
+        if script:
+            (folder / "game/scripts/main.c").write_text(script)
+            root["script"] = "scripts/main.c"
+        (folder / "game/scenes/main.scene").write_text(json.dumps({"root": root, "connections": []}))
+        drawn = [[]]
+        for line in build.simulate(build.build(Project(folder / "game"), "host", quiet), frames):
+            if line.startswith("endFrame"):
+                drawn.append([])
+            elif line.startswith(("drawLine", "drawRectangle")):
+                drawn[-1].append(tuple(map(int, line.split()[1:5])))
+        return drawn[:-1]
+
+    def test_particles_fall_as_rain(self):
+        rain = dict(y=0, amount=10, lifetime=20, direction=90, spread=0, speed_min=5, speed_max=5, emission_w=100, shape="line", size=6)
+        frames = self.particles(preprocess=True, frames=60, **rain)
+        self.assertEqual({len(frame) for frame in frames[2:]}, {10})       # as many all along, from the start
+        for x0, y0, x1, y1 in frames[30]:
+            self.assertEqual((x1 - x0, y1 - y0), (0, 5))
+            self.assertTrue(110 <= x0 <= 210 and 0 <= y1 <= 100)
+        self.assertGreater(len({x for frame in frames for x, *_ in frame}), 20)
+        lengths = [len(frame) for frame in self.particles(frames=30, **rain)]
+        self.assertEqual(lengths, sorted(lengths))      # one after another
+        self.assertEqual((lengths[0], lengths[-1]), (1, 10))
+        # The furthest that the inspector allows doesn't go past what the numbers hold.
+        self.particles(preprocess=True, frames=700, amount=20, lifetime=600, speed_min=32, speed_max=32, gravity_x=-2, gravity_y=2)
+        with self.assertRaisesRegex(ProjectError, "speed_min, 3, is more than its speed_max"):
+            self.particles(speed_min=3, speed_max=2)
+
+    def test_particles_burst_when_a_script_says(self):
+        script = """#include "project.h"
+SCRIPT(Main) { int frames; };
+void _process(Node *self)
+{
+	me->frames++;
+	if (me->frames == 5 || me->frames == 30) {
+		particles_restart($("Rain"));
+	}
+}
+"""
+        frames = self.particles(script, 50, amount=12, lifetime=10, emitting=False, one_shot=True, explosive=True, spread=180)
+        seen = [i + 1 for i, frame in enumerate(frames) if frame]
+        self.assertEqual({len(frame) for frame in frames}, {0, 12})
+        self.assertEqual((seen[0], seen[8], seen[9], len(seen)), (5, 13, 30, 18), seen)
+        self.assertGreater(len(set(frames[10])), 8)     # to every side
+        stop = script.replace("me->frames == 5 || me->frames == 30", "me->frames == 20").replace(
+            'particles_restart($("Rain"))', '$("Rain")->particles.emitting = false')
+        lengths = [len(frame) for frame in self.particles(stop, 40, amount=10, lifetime=10)]
+        self.assertEqual((lengths[15], lengths[35]), (10, 0))
 
     def test_an_animation_plays_its_frames_in_any_order(self):
         folder = Path(tempfile.mkdtemp())
@@ -557,7 +614,7 @@ void _ready(Node *self) { progress_set_value($("Set"), 99); }
     def sounds(self, lines, assets=ROOT / "demos/moonrun/assets"):
         """The WAVs played, in order: the trace names a sound by its load, and a load by its length."""
         lengths, loaded, played = {}, {}, []
-        for path in assets.glob("*.wav"):
+        for path in assets.rglob("*.wav"):
             with wave.open(str(path)) as f:
                 lengths[f.getnframes()] = path.stem
         for line in lines:
@@ -575,6 +632,13 @@ void _ready(Node *self) { progress_set_value($("Set"), 99); }
         self.assertIn("stomp", won)
         self.assertEqual(won.count("clear"), 1)
         self.assertIn("hurt", self.sounds(self.play(400, run_right([]))))
+
+    def test_turtlo_has_music_at_the_title(self):
+        program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
+        lines = build.simulate(program, 60, "30 1 START\n33 1 -\n")
+        music = [line for line in lines if "Track" in line]
+        self.assertRegex(music[0], r"playTrack \d+ volume \d+ loop")
+        self.assertEqual(music[1], "stopTrack")         # what the level plays is its own
 
     def test_turtlo_is_heard(self):
         """A jump, an attack that hits nothing, and one that hits a bear: one sound, though they touch for several frames."""
@@ -636,6 +700,42 @@ class Compile(unittest.TestCase):
 
     def test_exports_override_the_script(self):
         self.assertIn("{ 0, 49152 }", self.compile())    # Crab3's speed, 0.75
+
+    def test_a_scene_is_chosen_by_its_path(self):
+        script = self.folder / "scripts/title.c"
+        text = script.read_text().replace("change_scene(&scene_level)", "change_scene_to_file(me->next)")
+        text = re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(ScenePath, next, "scenes/level.scene");', text)
+        script.write_text(text)
+
+        def after_start():
+            lines = build.simulate(build.build(Project(self.folder), "host", quiet), 40, "5 1 START\n8 1 -\n")
+            return any('"COINS 0"' in line for line in lines[-60:])
+        self.assertTrue(after_start())
+        holder = []
+
+        def choose(scene, path="scenes/title.scene"):
+            stack = [scene["root"]]
+            while stack:
+                node = stack.pop()
+                if node.get("script") == "scripts/title.c":
+                    node["exports"] = {"next": path}
+                    holder.append(node["name"])
+                stack += node.get("children", [])
+        self.change("title.scene", choose)
+        self.assertTrue(holder)
+        self.assertFalse(after_start())         # the title again
+        # A scene renamed takes the script's string and the node's with it.
+        project = Project(self.folder)
+        project.rename_file("scenes/title.scene", "intro")
+        project.rename_file("scenes/level.scene", "first")
+        self.assertIn('"scenes/first.scene"', script.read_text())
+        self.assertIn('"next": "scenes/intro.scene"', (self.folder / "scenes/intro.scene").read_text())
+        self.compile()
+        self.refused("intro.scene", lambda s: choose(s, "scenes/nope.scene"), "next is the scene 'scenes/nope.scene'")
+        self.change("intro.scene", lambda s: choose(s, "scenes/first.scene"))
+        script.write_text(script.read_text().replace("me->next", '"scenes/gone.scene"'))
+        with self.assertRaisesRegex(ProjectError, "title.c: one of its scenes is the scene 'scenes/gone.scene'"):
+            self.compile()
 
     def test_scene_text_round_trips(self):
         for path in (self.folder / "scenes").glob("*.scene"):
@@ -829,7 +929,7 @@ void _process(Node *self)
         for text, message in (
                 ("SCRIPT(Main) { };\nvoid _proces(Node *self) { }", "_proces: the engine calls"),
                 ("SCRIPT(Main) { };\nvoid _process(void) { }", r"_process is void _process\(Node \*self\)"),
-                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int, an fx, a bool or a Node"),
+                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int, an fx, a bool, a Node"),
                 ("SCRIPT(Main) { EXPORT(Node *, target, self); };", "chosen in the inspector"),
                 ("SCRIPT(Main) { EXPORT(bool, on, 1); };", "true or false"),
                 ("typedef struct M { int a; } M;\nSCRIPT(M, .ready = x);", "the old way"),
@@ -848,6 +948,55 @@ class Disc(unittest.TestCase):
         self.assertFalse([line for line in log if "warning" in line])
         self.assertEqual(cue.parent, ROOT / "demos/moonrun/build/moonrun")
         self.assertEqual(sorted(p.name for p in cue.parent.iterdir()), ["moonrun.cue", "moonrun.iso"])
+
+    def test_music_is_a_track_of_the_disc(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        game = folder / "game"
+        shutil.copytree(ROOT / "demos/moonrun", game, ignore=shutil.ignore_patterns("build"))
+        samples = b"".join(struct.pack("<hh", i % 3000, -(i % 5000)) for i in range(5 * 44100))
+
+        def song(name, data, rate=44100):
+            with wave.open(str(game / f"assets/{name}.wav"), "wb") as sound:
+                sound.setnchannels(2)
+                sound.setsampwidth(2)
+                sound.setframerate(rate)
+                sound.writeframes(data)
+
+        def players(*names):
+            level = json.loads((ROOT / "demos/moonrun/scenes/level.scene").read_text())
+            level["root"]["children"] += [{"name": n.title(), "type": "AudioPlayer", "props": {
+                "sound": f"assets/{n}.wav", "loop": n == "one", "autoplay": n == "one", "volume": 100}} for n in names]
+            (game / "scenes/level.scene").write_text(json.dumps(level))
+        song("one", samples)
+        song("two", samples[::-1])
+        players("one", "two")
+        lines = build.simulate(build.build(Project(game), "host", quiet), 60, "5 1 START\n8 1 -\n")
+        self.assertEqual([line for line in lines if "Track" in line], ["playTrack 2 volume 100 loop"])
+        cue = build.build(Project(game), "saturn", quiet)
+        self.assertEqual(re.findall('FILE "(.*)"', cue.read_text()), ["moonrun.iso", "moonrun-01.bin", "moonrun-02.bin"])
+        # Two seconds of silence, and the samples alone: a WAV's header would be a click.
+        self.assertEqual((cue.parent / "moonrun-01.bin").read_bytes()[2 * 44100 * 4:][:len(samples)], samples)
+        # One less: its file goes from the disc's folder.
+        players("one")
+        cue = build.build(Project(game), "saturn", quiet)
+        self.assertEqual(sorted(p.name for p in cue.parent.iterdir()), ["moonrun-01.bin", "moonrun.cue", "moonrun.iso"])
+        # Compressed in the project, the disc has the same: its samples, as long and nearly equal.
+        wav = game / "assets/one.wav"
+        if shutil.which("ffmpeg"):
+            tone = b"".join(struct.pack("<hh", *[round(9000 * math.sin(i / d)) for d in (16, 40)]) for i in range(5 * 44100))
+            song("one", tone)
+            audio.ffmpeg("-i", wav, "-c:a", "libvorbis", "-q:a", 5, game / "assets/one.ogg")
+            level = game / "scenes/level.scene"
+            level.write_text(level.read_text().replace("one.wav", "one.ogg"))
+            cue = build.build(Project(game), "saturn", quiet)
+            track = (cue.parent / "moonrun-01.bin").read_bytes()[2 * 44100 * 4:][:len(tone)]
+            apart = [abs(a - b) for a, b in zip(*(struct.unpack(f"<{len(t) // 2}h", t) for t in (track, tone)))]
+            self.assertLess(sum(apart) / len(apart), 300)
+            level.write_text(level.read_text().replace("one.ogg", "one.wav"))
+        song("one", samples[:4000])
+        with self.assertRaisesRegex(ProjectError, "assets/one.wav: a sound has to be mono, and music an OGG, or stereo"):
+            build.build(Project(game), "host", quiet)
 
     def test_a_title_with_quotes_and_accents_builds(self):
         folder = Path(tempfile.mkdtemp())

@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import sounds
+from .audio import is_ogg, is_track, ogg_seconds
 from .compiler import Compiler
+from .icons import icon
 from .project import ASSET_KINDS, ProjectError, file_name, scene_files
 
 ICON = 32
@@ -30,9 +32,14 @@ def about(path):
     """What a file is, in a few words, and in a few more."""
     size = f"{path.stat().st_size / 1024:.1f} KB"
     try:
+        if is_ogg(path):
+            length = f"{ogg_seconds(path):.2f} s"
+            return length, f"{length}, music: a track of the disc, compressed here, {path.stat().st_size / (1 << 20):.1f} MB"
         if path.suffix.lower() == ".wav":
             with wave.open(str(path)) as sound:
                 length = f"{sound.getnframes() / sound.getframerate():.2f} s"
+                if is_track(sound):
+                    return length, f"{length}, music: a track of the disc, {path.stat().st_size / (1 << 20):.1f} MB"
                 return length, f"{length}, {sound.getframerate()} Hz, {'stereo' if sound.getnchannels() == 2 else 'mono'}, {size}"
         with Image.open(path) as picture:
             side = f"{picture.width}x{picture.height}"
@@ -112,9 +119,11 @@ class Assets(QWidget):
         self.tree.itemExpanded.connect(lambda item: self.closed.discard(item.data(0, Qt.UserRole)))
         self.filter = QLineEdit(placeholderText="Find...", clearButtonEnabled=True)
         self.filter.textChanged.connect(self.filter_apply)
-        self.import_button, self.folder_button = QPushButton("Import..."), QPushButton("New folder")
-        self.import_button.setToolTip("Copies pictures (PNG) and sounds into the project. The sounds the Saturn can't play as they are, it converts")
-        self.import_button.clicked.connect(lambda: window.guard(self.import_choose))
+        self.import_button, self.folder_button = QPushButton("Import"), QPushButton("New folder")
+        self.import_button.setToolTip("Pictures and sounds from the PC, into the project")
+        self.import_menu = QMenu(self)
+        self.import_menu.aboutToShow.connect(lambda: self.import_menu_fill(self.import_menu))
+        self.import_button.setMenu(self.import_menu)
         self.folder_button.clicked.connect(lambda: window.guard(self.folder_new))
         self.details = QLabel(wordWrap=True, textInteractionFlags=Qt.TextSelectableByMouse)
         self.details.setTextFormat(Qt.PlainText)
@@ -197,7 +206,7 @@ class Assets(QWidget):
         return item
 
     def icon(self, path):
-        if path.lower().endswith(".wav"):
+        if path.lower().endswith((".wav", ".ogg")):
             return self.style().standardIcon(QStyle.SP_MediaVolume)
         picture = QPixmap(str(self.full(path)))
         if picture.isNull():
@@ -307,6 +316,8 @@ class Assets(QWidget):
             if not self.is_folder(path):
                 menu.addAction("Open", lambda: self.open(path))
                 menu.addAction("Duplicate", lambda: guard(lambda: self.duplicate(path)))
+                if path.lower().endswith((".wav", ".ogg")):
+                    menu.addAction("Convert...", lambda: guard(self.sound_again))
             menu.addAction("Rename...", lambda: guard(lambda: self.rename(path)))
             places = menu.addMenu("Move to")
             for folder in self.window_.project.asset_folders():
@@ -317,7 +328,7 @@ class Assets(QWidget):
             menu.addAction("Delete...", lambda: guard(lambda: self.delete(path)))
             menu.addSeparator()
         folder = self.folder() if path else "assets"
-        menu.addAction("Import...", lambda: guard(lambda: self.import_choose(folder)))
+        self.import_menu_fill(menu.addMenu("Import"), folder)
         menu.addAction("New folder...", lambda: guard(lambda: self.folder_new(folder)))
         menu.addAction("Show in the file manager", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.full(folder)))))
         return menu
@@ -333,7 +344,21 @@ class Assets(QWidget):
         if path:
             self.select(path)
 
+    def import_menu_fill(self, menu, folder=None):
+        menu.clear()
+        menu.setToolTipsVisible(True)
+        guard, chosen = self.window_.guard, self.current() or ""
+        menu.addAction(icon("Sprite2D"), "Pictures and sounds...", lambda: guard(lambda: self.import_choose(folder))).setToolTip(
+            "Copies them into the project. The sounds that the Saturn can't play as they are, it converts")
+        menu.addAction(icon("AudioPlayer"), "Sounds and music...", lambda: guard(lambda: self.sound_choose(folder))).setToolTip(
+            "MP3, OGG, WAV, FLAC and others, from the PC: it makes them into what the Saturn plays. Whole songs too")
+        menu.addSeparator()
+        again = menu.addAction(icon("settings"), "Convert the sound chosen...", lambda: guard(self.sound_again))
+        again.setToolTip("The one chosen in this list: to cut it, compress it, or make it smaller")
+        again.setEnabled(chosen.lower().endswith((".wav", ".ogg")))
+
     def import_choose(self, folder=None):
+        self.window_.files.setCurrentWidget(self)
         files, _ = QFileDialog.getOpenFileNames(self, "Import", "", "Pictures and sounds (*.png *.PNG " + sounds.FILTER.split("(")[1])
         if files:
             self.add(files, folder or self.folder())
@@ -359,17 +384,24 @@ class Assets(QWidget):
         finally:
             dialog.deleteLater()
 
-    def sound_choose(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Import sounds", "", sounds.FILTER)
+    def sound_choose(self, folder=None):
+        self.window_.files.setCurrentWidget(self)
+        files, _ = QFileDialog.getOpenFileNames(self, "Import sounds and music", "", sounds.FILTER)
         if files:
-            self.window_.files.setCurrentWidget(self)
-            self.add(files, self.folder(), convert=True)
+            self.add(files, folder or self.folder(), convert=True)
 
     def sound_again(self):
         path = self.current()
-        if path is None or not path.lower().endswith(".wav"):
-            raise ProjectError("Choose a sound in the Assets tab first")
-        self.add([self.full(path)], self.folder(), convert=True)
+        if path is None or not path.lower().endswith((".wav", ".ogg")):
+            raise ProjectError("Choose a sound in this list first")
+        added = self.add([self.full(path)], self.folder(), convert=True)
+        new = added[0] if added else path
+        if new != path and Path(new).with_suffix("") == Path(path).with_suffix(""):     # a WAV that is an OGG now, or back
+            self.window_.name_commit()
+            changed = self.window_.project.assets_moved([(path, new)])
+            self.window_.file_renamed(path, new)
+            trash(self.full(path))
+            self.done(f"{path} is now {new}" + (f"; changed too: {', '.join(changed)}" if changed else ""), new)
 
     def put(self, files, folder, made=None):
         """made: the folder of those just converted."""

@@ -1,11 +1,14 @@
 """Builds a project: a disc for the Saturn, or its logic for the PC."""
+import array
 import os
 import re
 import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
+from .audio import TRACK_RATE, ffmpeg, is_ogg
 from .compiler import Compiler, write_if_changed
 from .project import ProjectError, plain_text
 
@@ -18,7 +21,7 @@ JANUS_SOURCE = Path(os.environ.get("SATURNADOT_JANUS_SOURCE", ROOT.parent / "sat
 SATURN = """cmake_minimum_required(VERSION 3.21)
 project({name} LANGUAGES C CXX ASM)
 find_package(Janus 0.1 REQUIRED)
-saturn_add_disc({name} SOURCES {sources} LIBRARIES game2d IP_TITLE "{title}")
+saturn_add_disc({name} SOURCES {sources} LIBRARIES game2d IP_TITLE "{title}"{tracks})
 """
 HOST = """cmake_minimum_required(VERSION 3.21)
 project({name} LANGUAGES C)
@@ -42,11 +45,37 @@ def disc_folder(project):
 
 
 def copy_disc(project, cue):
+    """All in one folder: the cue names the tracks of music with no folder, as some emulators want."""
     folder = disc_folder(project)
     folder.mkdir(parents=True, exist_ok=True)
-    for name in re.findall(r'^\s*FILE "([^"]+)"', cue.read_text(), re.M):
-        shutil.copyfile(cue.parent / name, folder / name)
-    return Path(shutil.copyfile(cue, folder / cue.name))
+    text, names = cue.read_text(), set()
+    for path in re.findall(r'^\s*FILE "([^"]+)"', text, re.M):
+        name = Path(path).name if path.endswith(".iso") else f"{project.name}-{Path(path).name}"
+        shutil.copyfile(cue.parent / path, folder / name)
+        text = text.replace(f'"{path}"', f'"{name}"')
+        names.add(name)
+    for old in folder.glob(f"{project.name}-[0-9][0-9].bin"):       # the tracks of a build that had more
+        if old.name not in names:
+            old.unlink()
+    (folder / cue.name).write_text(text)
+    return folder / cue.name
+
+
+def track_write(path, raw):
+    """A track's samples alone, for satdisc. Written once: they are large."""
+    if raw.exists() and raw.stat().st_mtime_ns == path.stat().st_mtime_ns:
+        return raw
+    if is_ogg(path):
+        data = ffmpeg("-i", path, "-vn", "-ac", 2, "-ar", TRACK_RATE, "-f", "s16le", "-")
+    else:
+        with wave.open(str(path)) as sound:
+            samples = array.array("h", sound.readframes(sound.getnframes()))
+        if sys.byteorder == "big":
+            samples.byteswap()
+        data = samples.tobytes()
+    raw.write_bytes(data)
+    os.utime(raw, ns=(path.stat().st_mtime_ns,) * 2)
+    return raw
 
 
 def moved(output):
@@ -101,12 +130,18 @@ def build(project, target, log=print):
         return '"' + Path(path).as_posix() + '"'
 
     sources = [RUNTIME / "saturnadot.c", *compiler.sources]
+    tracks = ""
+    if target == "saturn" and compiler.music:
+        tracks = " AUDIO_TRACKS " + " ".join(quote(track_write(project.folder / path, generated / f"track{track}_{Path(path).stem}.raw"))
+                                             for path, track in compiler.music.items())
     text = (SATURN if target == "saturn" else HOST).format(
         name=name, title=disc_title(project), janus=JANUS_SOURCE.as_posix(),
-        sources=" ".join(map(quote, sources)))
+        sources=" ".join(map(quote, sources)), tracks=tracks)
     text += f"target_include_directories({name} PRIVATE {quote(RUNTIME)} {quote(generated)})\n"
     text += f"target_compile_options({name} PRIVATE -Wall -Wextra)\n"
-    if compiler.sounds:
+    if compiler.music:
+        text += f"target_compile_definitions({name} PRIVATE SATURNADOT_MUSIC)\n"
+    if compiler.sounds or compiler.music:
         text += f"target_compile_definitions({name} PRIVATE SATURNADOT_SOUND)\n"
         if target == "saturn":
             text += f"saturn_add_sound_driver({name})\n"

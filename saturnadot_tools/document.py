@@ -200,7 +200,7 @@ class Document:
         while stack:
             node, where = stack.pop()
             for export, value in list(node.get("exports", {}).items()):
-                if not isinstance(value, str) or not value:
+                if not isinstance(value, str) or not value or value.endswith(".scene"):    # not a node
                     continue
                 if inside(value):
                     node["exports"][export] = cut(value)
@@ -290,7 +290,7 @@ class Document:
             return new + path[len(at):] if path == at or path.startswith(at + "/") else None
         for node in below:
             for name, value in list(node.get("exports", {}).items()):
-                if not isinstance(value, str) or not value:
+                if not isinstance(value, str) or not value or value.endswith(".scene"):    # not a node
                     continue
                 now = follow(value)
                 if now is None and value not in here:

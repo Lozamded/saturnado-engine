@@ -1,4 +1,6 @@
 """The node types and their properties: one table for the scene compiler and the editor's inspector."""
+import math
+import random
 
 # kind: int, fixed, bool, str, color ([r, g, b], 0-31 each: the Saturn's), image, wav, enum
 def P(kind, default, doc="", **extra):
@@ -103,6 +105,25 @@ TYPES = {
         "height": P("int", 32, "", min=0, max=1024),
         "color": P("color", [31, 31, 31]),
     },
+    "CPUParticles2D": {
+        "amount": P("int", 32, "How many at once. Each costs the console a line or a square to draw, about 0.1% of a frame", min=1, max=256),
+        "lifetime": P("int", 60, "Frames that each one lasts: 60 a second", min=1, max=600),
+        "emitting": P("bool", True, "It starts by itself. A script stops it with node->particles.emitting = false"),
+        "one_shot": P("bool", False, "Each goes out once. A script has them go again with particles_restart(node)"),
+        "explosive": P("bool", False, "All at once, not one after another"),
+        "preprocess": P("bool", False, "It begins as if it had been going for long: rain that is already falling"),
+        "emission_w": P("int", 0, "They begin anywhere in a box about the node: its width", min=0, max=1024),
+        "emission_h": P("int", 0, "The box's height", min=0, max=1024),
+        "direction": P("fixed", -90, "Where they go, in degrees, the way the clock goes: 0 the right, 90 down, -90 up", min=-360, max=360),
+        "spread": P("fixed", 45, "How many degrees they can be off it, to each side", min=0, max=180),
+        "speed_min": P("fixed", 1, "Dots a frame, of the slowest", min=0, max=32, step=0.1),
+        "speed_max": P("fixed", 2, "Dots a frame, of the fastest", min=0, max=32, step=0.1),
+        "gravity_x": P("fixed", 0, "What the speed gains each frame to the right: a wind", min=-2, max=2, step=0.01),
+        "gravity_y": P("fixed", 0.05, "What the speed gains each frame down", min=-2, max=2, step=0.01),
+        "shape": P("enum", "square", "A line goes along its way, as a drop of rain", values=["square", "line"]),
+        "size": P("int", 2, "The square's side, or the line's length, in dots", min=1, max=64),
+        "color": P("color", [31, 31, 31]),
+    },
     "CharacterBody2D": SHAPE,
     "StaticBody2D": SHAPE,
     "Area2D": SHAPE,
@@ -112,8 +133,8 @@ TYPES = {
         "autostart": P("bool", False),
     },
     "AudioPlayer": {
-        "sound": P("wav", "", "A mono WAV, 8 or 16 bits"),
-        "volume": P("int", 255, "", min=0, max=255),
+        "sound": P("wav", "", "A mono WAV is a sound. An OGG, or a stereo one of 44100 Hz, is music: a track of the disc, and one plays at a time"),
+        "volume": P("int", 255, "Music has 8 steps: 128 and up is full, and each half is a step less", min=0, max=255),
         "loop": P("bool", False),
         "autoplay": P("bool", False),
     },
@@ -125,6 +146,7 @@ C_TYPES = {
     "ColorRect": "COLOR_RECT", "CharacterBody2D": "CHARACTER_BODY_2D", "StaticBody2D": "STATIC_BODY_2D",
     "Area2D": "AREA_2D", "Timer": "TIMER", "AudioPlayer": "AUDIO_PLAYER",
     "Parallax2D": "PARALLAX_2D", "ProgressBar": "PROGRESS_BAR",
+    "CPUParticles2D": "CPU_PARTICLES_2D",
 }
 
 SIGNALS = ["body_entered", "body_exited", "area_entered", "area_exited", "timeout", "animation_finished"]
@@ -256,6 +278,26 @@ def bar_parts(node):
     parts.append((border + (width - full if way == "left" else 0), border + (height - full if way == "up" else 0),
                   full if across else width, height if across else full, get("color")))
     return parts
+
+
+def particle_marks(node):
+    """[(x0, y0, x1, y1)] of its particles at some moment, from the node, for the editor: a line, or a square's two corners."""
+    get = lambda name: float(value(node, name))
+    chance, amount, life, size, marks = random.Random(1), int(get("amount")), int(get("lifetime")), int(get("size")), []
+    for i in range(amount):
+        way = math.radians(get("direction") + chance.uniform(-1, 1) * get("spread"))
+        speed, age = chance.uniform(get("speed_min"), get("speed_max")), i * life // amount
+        moves = []
+        for v, gravity, side in ((math.cos(way) * speed, get("gravity_x"), get("emission_w")),
+                                 (math.sin(way) * speed, get("gravity_y"), get("emission_h"))):
+            moves.append((chance.uniform(-.5, .5) * side + v * age + gravity * age * (age + 1) / 2, v + gravity * age))
+        (x, vx), (y, vy) = moves
+        if value(node, "shape") == "line":
+            most = max(abs(vx), abs(vy)) or 1
+            marks.append((x - vx * (size - 1) / most, y - vy * (size - 1) / most, x, y))
+        else:
+            marks.append((x - size // 2, y - size // 2, x - size // 2 + size, y - size // 2 + size))
+    return marks
 
 
 def properties(type_name):

@@ -18,8 +18,8 @@
         "name": "Logo",
         "type": "Sprite2D",
         "props": {
-          "x": 160,
-          "y": 92,
+          "x": 157,
+          "y": 86,
           "texture": "assets/sprites/logo.png",
           "frame_w": 248,
           "frame_h": 72
@@ -115,6 +115,15 @@
 ],
           "y": 1,
           "x": -1
+        }
+      },
+      {
+        "name": "Music",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/music/Woodland_Fantasy.ogg",
+          "loop": true,
+          "autoplay": true
         }
       }
     ]

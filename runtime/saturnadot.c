@@ -106,6 +106,101 @@ _tile_map(int resource)
 	return &_maps[_map_count++];
 }
 
+#ifdef SATURNADOT_MUSIC
+/* Music: an audio track of the disc, which the CD block sends to the sound chip by itself. One plays at a time. */
+#define MUSIC_TRIES	120	/* frames: the drive can refuse a command while it is at another */
+#define MUSIC_LEVEL_MAX	7	/* 0 dB; each one less is half as loud */
+
+static const AudioDef *_music;		/* the one that plays, or did until its end */
+static int _music_tries;		/* above 0: it is still to be started */
+
+#ifdef __sh__
+#include <cd-block.h>
+#include <scsp.h>
+
+static void
+_music_level(void)
+{
+	int level = (_music->volume == 0) ? 0 : MUSIC_LEVEL_MAX;
+
+	for (int volume = _music->volume; (level > 0) && (volume < 128); volume *= 2) {
+		level--;
+	}
+	while (scsp_sound_cdda_level_set(SCSP_SOUND_CDDA_LEFT, level, SCSP_SOUND_CDDA_PAN_LEFT) == SCSP_SOUND_ERROR_QUEUE_FULL) {
+		scsp_sound_sync();
+	}
+	while (scsp_sound_cdda_level_set(SCSP_SOUND_CDDA_RIGHT, level, SCSP_SOUND_CDDA_PAN_RIGHT) == SCSP_SOUND_ERROR_QUEUE_FULL) {
+		scsp_sound_sync();
+	}
+}
+
+static bool
+_music_start(void)
+{
+	static bool ready;
+
+	if (!ready) {
+		ready = cd_block_init() == 0;
+	}
+	return ready && (cd_block_cdda_play(_music->track, _music->track, _music->loop ? CD_BLOCK_CDDA_REPEAT_FOREVER : 0) == 0);
+}
+
+static void
+_music_pause(void)
+{
+	(void)cd_block_cdda_pause();
+}
+#else
+/* The PC has no disc: its trace says what the drive would do. */
+extern void host_trace(const char *format, ...);
+
+static void
+_music_level(void)
+{
+}
+
+static bool
+_music_start(void)
+{
+	host_trace("playTrack %d volume %d%s", _music->track, _music->volume, _music->loop ? " loop" : "");
+	return true;
+}
+
+static void
+_music_pause(void)
+{
+	host_trace("stopTrack");
+}
+#endif
+
+static void
+_music_process(void)
+{
+	if (_music_tries > 0) {
+		_music_tries = _music_start() ? 0 : _music_tries - 1;
+	}
+}
+
+static void
+_music_stop(void)
+{
+	if (_music != NULL) {
+		_music_pause();
+		_music = NULL;
+		_music_tries = 0;
+	}
+}
+
+static void
+_music_play(const AudioDef *def)
+{
+	_music = def;
+	_music_level();
+	_music_tries = MUSIC_TRIES;
+	_music_process();
+}
+#endif
+
 #ifdef SATURNADOT_SOUND
 static Sound _sounds[SOUNDS_MAX];
 static bool _sound_loaded[SOUNDS_MAX];
@@ -145,6 +240,9 @@ _assets_unload(void)
 		unloadSounds();
 	}
 #endif
+#ifdef SATURNADOT_MUSIC
+	_music_stop();
+#endif
 }
 
 static void
@@ -172,7 +270,9 @@ _def_load(const NodeDef *def)
 	}
 #ifdef SATURNADOT_SOUND
 	case AUDIO_PLAYER:
-		_sound(((const AudioDef *)def->data)->sound);
+		if (((const AudioDef *)def->data)->track == 0) {
+			_sound(((const AudioDef *)def->data)->sound);
+		}
 		break;
 #endif
 	default:
@@ -291,8 +391,156 @@ _export_set(Node *node, const Export *export, int32_t value)
 		memcpy(field, &value, sizeof(value));
 	} else if (export->kind == EXPORT_BOOL) {
 		*(bool *)field = (value != 0);
+	} else if (export->kind == EXPORT_SCENE) {
+		*(ScenePath *)field = _project->scenes[value].path;
 	}
 	/* A node: NULL, as calloc left it, until _instantiate has them all. */
+}
+
+/* Particles: all of a node's are its own, in one table, and none is a node. */
+#define PARTICLE_FAR	FX(2000)	/* one this far from its node goes no further: fx has an end */
+
+/* From a to b. Not random_range's numbers: a scene with rain plays the same as without. */
+static fx
+_particle_random(fx a, fx b)
+{
+	static uint32_t seed = 0x5EED1E5;
+
+	seed ^= seed << 13;
+	seed ^= seed >> 17;
+	seed ^= seed << 5;
+	return a + (fx)(((int64_t)(b - a) * (seed >> 16)) >> 16);
+}
+
+/* Where it is after that many frames. */
+static fx
+_particle_gone(fx from, fx velocity, fx gravity, int age)
+{
+	const int64_t place = from + (int64_t)velocity * age + (int64_t)gravity * age * (age + 1) / 2;
+
+	return (place > PARTICLE_FAR) ? PARTICLE_FAR : (place < -PARTICLE_FAR) ? -PARTICLE_FAR : (fx)place;
+}
+
+static void
+_particle_start(const ParticlesDef *def, Particle *particle, int age)
+{
+	const fx way = def->direction + _particle_random(-def->spread, def->spread);
+	const fx speed = _particle_random(def->speed_min, def->speed_max);
+	fix16_t sine, cosine;
+
+	fix16_sincos((angle_t)(way / 360), &sine, &cosine);
+
+	const fx velocity_x = fx_mul(cosine, speed), velocity_y = fx_mul(sine, speed);
+
+	particle->x = _particle_gone(_particle_random(-FX(1) * def->width / 2, FX(1) * def->width / 2), velocity_x, def->gravity_x, age);
+	particle->y = _particle_gone(_particle_random(-FX(1) * def->height / 2, FX(1) * def->height / 2), velocity_y, def->gravity_y, age);
+	particle->velocity_x = velocity_x + def->gravity_x * age;
+	particle->velocity_y = velocity_y + def->gravity_y * age;
+	particle->left = (int16_t)(def->lifetime - age);
+}
+
+/* Those that aren't alive begin: one after another along a lifetime, or all at once. under_way: as if they had long. */
+static void
+_particles_begin(Node *node, bool under_way)
+{
+	const ParticlesDef * const def = node->def->data;
+
+	for (int i = 0; i < def->amount; i++) {
+		Particle * const particle = &node->particles.all[i];
+		const int turn = def->explosive ? 0 : i * def->lifetime / def->amount;
+
+		if (particle->left > 0) {
+			continue;
+		}
+		if (under_way || (turn == 0)) {
+			_particle_start(def, particle, under_way ? turn : 0);
+		} else {
+			particle->left = (int16_t)-turn;
+		}
+	}
+	node->particles.begun = true;
+}
+
+static void
+_particles_process(Node *node)
+{
+	const ParticlesDef * const def = node->def->data;
+	bool waiting = false;
+
+	if (node->particles.emitting && !node->particles.begun) {
+		_particles_begin(node, false);
+	} else {
+		for (int i = 0; i < def->amount; i++) {
+			Particle * const particle = &node->particles.all[i];
+
+			if (particle->left < 0) {
+				if (!node->particles.emitting) {
+					particle->left = 0;
+				} else if (++particle->left == 0) {
+					_particle_start(def, particle, 0);
+				}
+			} else if (particle->left > 0) {
+				particle->velocity_x += def->gravity_x;
+				particle->velocity_y += def->gravity_y;
+				if ((abs(particle->x) < PARTICLE_FAR) && (abs(particle->y) < PARTICLE_FAR)) {
+					particle->x += particle->velocity_x;
+					particle->y += particle->velocity_y;
+				}
+				if ((--particle->left == 0) && node->particles.emitting && !def->one_shot) {
+					_particle_start(def, particle, 0);
+				}
+			}
+			waiting |= particle->left < 0;
+		}
+	}
+	if (def->one_shot && !waiting) {
+		for (int i = 0; i < def->amount; i++) {
+			waiting |= node->particles.all[i].left < 0;
+		}
+		node->particles.emitting &= waiting;	/* its last one is out */
+	}
+	node->particles.begun = node->particles.emitting;
+}
+
+static void
+_particles_draw(const Node *node, int x, int y)
+{
+	const ParticlesDef * const def = node->def->data;
+	const int size = def->size;
+
+	for (int i = 0; i < def->amount; i++) {
+		const Particle * const particle = &node->particles.all[i];
+		const int at_x = x + fx_to_int(particle->x), at_y = y + fx_to_int(particle->y);
+
+		if ((particle->left <= 0) || (at_x < -size) || (at_x >= GAME_WIDTH + size) || (at_y < -size) ||
+		    (at_y >= GAME_HEIGHT + size)) {
+			continue;
+		}
+		if (!def->lines) {
+			drawRectangle(at_x - size / 2, at_y - size / 2, size, size, node->particles.color);
+			continue;
+		}
+
+		/* Back from where it is, the way it came: size dots along its longer side. */
+		const fx across = abs(particle->velocity_x), down = abs(particle->velocity_y);
+		const fx most = (across > down) ? across : down;
+		const int tail_x = (most > 0) ? (int)((int64_t)particle->velocity_x * (size - 1) / most) : 0;
+		const int tail_y = (most > 0) ? (int)((int64_t)particle->velocity_y * (size - 1) / most) : 0;
+
+		drawLine(at_x - tail_x, at_y - tail_y, at_x, at_y, node->particles.color);
+	}
+}
+
+void
+particles_restart(Node *node)
+{
+	const ParticlesDef * const def = node->def->data;
+
+	for (int i = 0; i < def->amount; i++) {
+		node->particles.all[i].left = 0;
+	}
+	node->particles.emitting = true;
+	_particles_begin(node, false);
 }
 
 static Node *
@@ -382,6 +630,20 @@ _node_new(const NodeDef *def, Node *parent)
 		node->bar.max = bar->max;
 		node->bar.color = bar->color;
 		progress_set_value(node, bar->value);
+		break;
+	}
+	case CPU_PARTICLES_2D: {
+		const ParticlesDef * const particles = def->data;
+
+		node->particles.all = calloc(particles->amount, sizeof(Particle));
+		if (node->particles.all == NULL) {
+			saturnadot_panic("No memory for the particles", def->name);
+		}
+		node->particles.color = particles->color;
+		node->particles.emitting = particles->emitting;
+		if (particles->emitting) {
+			_particles_begin(node, particles->preprocess);
+		}
 		break;
 	}
 	case CHARACTER_BODY_2D: {
@@ -535,6 +797,18 @@ change_scene(const PackedScene *scene)
 	_next_scene = scene;
 }
 
+void
+change_scene_to_file(ScenePath path)
+{
+	for (int i = 0; (path != NULL) && (i < _project->scene_count); i++) {
+		if (strcmp(_project->scenes[i].path, path) == 0) {
+			change_scene(_project->scenes[i].scene);
+			return;
+		}
+	}
+	saturnadot_panic("change_scene_to_file: no such scene", path);
+}
+
 static void
 _mark_dying(Node *node, bool dying)
 {
@@ -659,6 +933,9 @@ _free_flush(void)
 			}
 			if (node == _root) {
 				_root = NULL;
+			}
+			if (node->type == CPU_PARTICLES_2D) {
+				free(node->particles.all);
 			}
 			free(node->state);
 			node->state = NULL;
@@ -807,6 +1084,12 @@ audio_play(Node *node)
 #ifdef SATURNADOT_SOUND
 	const AudioDef * const def = node->def->data;
 
+#ifdef SATURNADOT_MUSIC
+	if (def->track != 0) {
+		_music_play(def);
+		return;
+	}
+#endif
 	playSoundEx(_sound(def->sound), def->volume, 0, def->loop);
 #else
 	(void)node;
@@ -817,7 +1100,17 @@ void
 audio_stop(Node *node)
 {
 #ifdef SATURNADOT_SOUND
-	stopSound(_sound(((const AudioDef *)node->def->data)->sound));
+	const AudioDef * const def = node->def->data;
+
+#ifdef SATURNADOT_MUSIC
+	if (def->track != 0) {
+		if (_music == def) {
+			_music_stop();
+		}
+		return;
+	}
+#endif
+	stopSound(_sound(def->sound));
 #else
 	(void)node;
 #endif
@@ -1188,6 +1481,9 @@ _process(Node *node)
 	case TIMER:
 		_timer_process(node);
 		break;
+	case CPU_PARTICLES_2D:
+		_particles_process(node);
+		break;
 	case TILE_MAP:
 	case PARALLAX_2D:
 		node->autoscroll.x += node->autoscroll.speed_x;
@@ -1339,6 +1635,7 @@ _collect(Node *node, fx x, fx y, View view)
 	case ANIMATED_SPRITE_2D:
 	case LABEL:
 	case COLOR_RECT:
+	case CPU_PARTICLES_2D:
 	case PROGRESS_BAR: {
 		int i = _item_count++;
 
@@ -1474,6 +1771,8 @@ _draw(void)
 			drawRectangle(x, y, node->rect.width, node->rect.height, node->rect.color);
 		} else if (node->type == PROGRESS_BAR) {
 			_bar_draw(node, x, y);
+		} else if (node->type == CPU_PARTICLES_2D) {
+			_particles_draw(node, x, y);
 		} else {
 			_sprite_draw(node, x, y);
 		}
@@ -1486,6 +1785,9 @@ saturnadot_run(const Project *project)
 	_project = project;
 	initGame();
 	clearBackground(project->background);
+#ifdef SATURNADOT_MUSIC
+	unloadSounds();		/* it starts the sound driver, which lets the disc be heard */
+#endif
 	if ((project->texture_count > TEXTURES_MAX) || (project->sound_count > SOUNDS_MAX)) {
 		saturnadot_panic("Too many textures or sounds", NULL);
 	}
@@ -1508,6 +1810,9 @@ saturnadot_run(const Project *project)
 			_ready(_root);
 		}
 		_frame++;
+#ifdef SATURNADOT_MUSIC
+		_music_process();
+#endif
 		_delays_process();
 		_process(_root);
 		_areas_process();

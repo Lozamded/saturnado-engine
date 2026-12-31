@@ -1,0 +1,59 @@
+{
+  "root": {
+    "name": "Rain",
+    "type": "Node2D",
+    "props": {
+      "x": 184,
+      "y": -8
+    },
+    "children": [
+      {
+        "name": "Far",
+        "type": "CPUParticles2D",
+        "props": {
+          "amount": 56,
+          "lifetime": 50,
+          "preprocess": true,
+          "emission_w": 440,
+          "direction": 102,
+          "spread": 0,
+          "speed_min": 5,
+          "speed_max": 6,
+          "gravity_y": 0,
+          "shape": "line",
+          "z_index": -1,
+          "size": 8,
+          "color": [
+            19,
+            22,
+            26
+          ]
+        }
+      },
+      {
+        "name": "Near",
+        "type": "CPUParticles2D",
+        "props": {
+          "amount": 44,
+          "lifetime": 32,
+          "preprocess": true,
+          "emission_w": 440,
+          "direction": 102,
+          "spread": 0,
+          "speed_min": 7.8,
+          "speed_max": 9,
+          "gravity_y": 0,
+          "shape": "line",
+          "z_index": 5,
+          "size": 14,
+          "color": [
+            25,
+            28,
+            31
+          ]
+        }
+      }
+    ]
+  },
+  "connections": []
+}

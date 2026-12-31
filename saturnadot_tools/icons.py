@@ -25,6 +25,7 @@ NODES = {
     "Parallax2D": (BLUE, '<path d="M1.5 13l4-7 3 5 2-3 4 5z"/><circle cx="11.5" cy="4" r="1.5"/>'),
     "Label": (GREEN, '<path d="M3 13L8 3l5 10M4.8 9.5h6.4"/>'),
     "ProgressBar": (GREEN, '<rect x="1.5" y="5" width="13" height="6" rx="1.5"/><path d="M3.5 7h4v2h-4z" fill="{c}"/>'),
+    "CPUParticles2D": (BLUE, '<path d="M4 2l-1.5 4M9 1.5L7.5 5.500M13.500 3L12 7M6 7.500L4.500 11.500M11 8.500L9.500 12.500M3.500 12.500L3 14M14 10.500L13 13.500"/>'),
     "ColorRect": (GREEN, '<rect x="2" y="3.5" width="12" height="9" rx="1" fill="{c}"/>'),
     "CharacterBody2D": ("#50a0ff", CORNERS + '<circle cx="8" cy="5.5" r="1.5"/><path d="M8 7v2.5M5.5 8h5M8 9.5l-2 2.5M8 9.5l2 2.5"/>'),
     "StaticBody2D": ("#2fb088", '<rect x="2" y="2" width="12" height="12"/><path d="M2 8l6-6M2 14L14 2M8 14l6-6"/>'),

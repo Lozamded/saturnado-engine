@@ -66,6 +66,7 @@ typedef void (*SignalFn)(Node *self, Node *other);
  *	{
  *		EXPORT(fx, speed, 2);		// in the inspector; int, fx or bool
  *		EXPORT(Node *, target, NULL);	// a node of the scene, chosen there; NULL again once it is freed
+ *		EXPORT(ScenePath, next, "scenes/main.scene");	// a scene's path, chosen there, for change_scene_to_file
  *		int lives;			// starts at 0
  *	};
  *
@@ -84,13 +85,15 @@ typedef void (*SignalFn)(Node *self, Node *other);
 #define emit(signal)		signal_emit(self, signal, self)
 
 /* What the build writes for each script. */
-typedef enum ExportKind { EXPORT_NUMBER, EXPORT_BOOL, EXPORT_NODE } ExportKind;
+typedef enum ExportKind { EXPORT_NUMBER, EXPORT_BOOL, EXPORT_NODE, EXPORT_SCENE } ExportKind;
+
+typedef const char *ScenePath;	/* a scene's path, as the editor shows it: "scenes/main.scene" */
 
 typedef struct Export {
 	const char *name;
 	uint16_t offset;
 	uint8_t kind;
-	int32_t value;			/* the default; a node's is NULL */
+	int32_t value;			/* the default; a node's is NULL, and a scene's its number in the project */
 } Export;
 
 typedef struct Script {
@@ -105,7 +108,7 @@ typedef struct Script {
 /* Node types. */
 typedef enum NodeType {
 	NODE, NODE_2D, SPRITE_2D, ANIMATED_SPRITE_2D, TILE_MAP, CAMERA_2D, CANVAS_LAYER, LABEL, COLOR_RECT,
-	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER, PARALLAX_2D, PROGRESS_BAR
+	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER, PARALLAX_2D, PROGRESS_BAR, CPU_PARTICLES_2D
 } NodeType;
 
 /* What the scene compiler writes: const tables, read from the disc's program as they are. */
@@ -169,9 +172,25 @@ typedef struct BarDef {
 	Color color, background, border_color;
 } BarDef;
 
+typedef struct ParticlesDef {
+	uint16_t amount, lifetime;	/* lifetime: frames */
+	bool emitting, one_shot, explosive, preprocess, lines;
+	int16_t width, height;		/* where they begin, about the node */
+	fx direction, spread;		/* degrees, the way the clock goes: 0 the right, 90 down */
+	fx speed_min, speed_max;	/* dots a frame */
+	fx gravity_x, gravity_y;	/* what the speed gains each frame */
+	int16_t size;
+	Color color;
+} ParticlesDef;
+
+typedef struct Particle {
+	fx x, y, velocity_x, velocity_y;	/* from the node */
+	int16_t left;			/* frames it has left; below 0, those until it begins; 0 none */
+} Particle;
+
 typedef struct ShapeDef { int16_t x, y, width, height; uint8_t layer, mask; } ShapeDef;
 typedef struct TimerDef { uint16_t frames; bool one_shot, autostart; } TimerDef;
-typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; } AudioDef;
+typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; uint8_t track; } AudioDef;	/* track: the disc's, for music; 0 for a sound */
 
 typedef struct ExportValue { uint8_t index; int32_t value; } ExportValue;	/* a node's value is its number in the scene */
 
@@ -197,6 +216,8 @@ typedef struct PackedScene {
 	uint16_t node_count, connection_count;
 } PackedScene;
 
+typedef struct SceneFile { const char *path; const PackedScene *scene; } SceneFile;
+
 typedef struct TileMapResource {
 	const TileMapAsset *asset;
 	const uint8_t *solid;		/* a byte a tile, row by row */
@@ -211,7 +232,8 @@ typedef struct Project {
 	const TileMapResource *tile_maps;
 	const SoundAsset *const *sounds;
 	const uint32_t *actions;	/* the buttons of each action */
-	uint16_t texture_count, tile_map_count, sound_count, action_count;
+	const SceneFile *scenes;
+	uint16_t texture_count, tile_map_count, sound_count, action_count, scene_count;
 	Color background;
 } Project;
 
@@ -243,6 +265,7 @@ struct Node {
 		struct { char text[SATURNADOT_LABEL_SIZE]; Color color; } label;
 		struct { int16_t width, height; Color color; } rect;
 		struct { int16_t layer; } canvas;	/* larger is drawn over; the scene is at 0 */
+		struct { bool emitting, begun; Color color; Particle *all; } particles;	/* emitting: false stops new ones */
 		struct { int16_t min, max, value; Color color; } bar;	/* value: by progress_set_value */
 		struct {
 			fx velocity_x, velocity_y;		/* dots a frame */
@@ -267,6 +290,7 @@ void preload(const PackedScene *scene);			/* loads its textures now, not at its 
 void after(Node *node, int frames, void (*fn)(Node *self));
 void queue_free(Node *node);				/* at the end of the frame, with its children */
 void change_scene(const PackedScene *scene);		/* before the next frame */
+void change_scene_to_file(ScenePath path);			/* the same, by its path; one that isn't there stops the game and says it */
 fx global_x(const Node *node);
 fx global_y(const Node *node);
 
@@ -296,6 +320,7 @@ void timer_start(Node *timer, int frames);		/* 0: the scene's frames */
 void timer_stop(Node *timer);
 void label_set_text(Node *label, const char *format, ...) __attribute__((format(printf, 2, 3)));
 void progress_set_value(Node *bar, int value);		/* kept from its min to its max */
+void particles_restart(Node *particles);			/* all from the start: what a one_shot needs to go again */
 void camera_make_current(Node *camera);
 void audio_play(Node *player);
 void audio_stop(Node *player);

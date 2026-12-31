@@ -17,6 +17,7 @@ from .assets import Assets
 from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
+from .audio import is_music
 from .icons import icon
 from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scene_renamed
@@ -282,6 +283,17 @@ class Viewport(QWidget):
             box = QRectF(x, y, get("width"), get("height"))
             for left, top, width, height, color in nodes.bar_parts(node):
                 painter.fillRect(QRectF(x + left, y + top, width, height), qcolor(color))
+        elif kind == "CPUParticles2D":
+            for x0, y0, x1, y1 in nodes.particle_marks(node):
+                if get("shape") == "line":
+                    painter.setPen(QPen(qcolor(get("color")), 1))
+                    painter.drawLine(QPointF(x + x0, y + y0), QPointF(x + x1, y + y1))
+                else:
+                    painter.fillRect(QRectF(x + x0, y + y0, x1 - x0, y1 - y0), qcolor(get("color")))
+            width, height = max(8, get("emission_w")), max(8, get("emission_h"))
+            box = QRectF(x - width / 2, y - height / 2, width, height)      # where they begin
+            painter.setPen(QPen(QColor("#50a0ff"), 0, Qt.DotLine))
+            painter.drawRect(box)
         elif kind in SHAPES:
             box = QRectF(x + get("shape_x"), y + get("shape_y"), get("shape_w"), get("shape_h"))
             tint = QColor(SHAPES[kind])
@@ -857,11 +869,9 @@ class Window(QMainWindow):
         self.project_menu = menu("&Project")
         self.project_menu.aboutToShow.connect(self.project_menu_fill)
 
-        sound = menu("S&ound")
-        action(sound, "AudioPlayer", "Import sounds...", self.assets.sound_choose, None,
-               "MP3, OGG, WAV, FLAC and others, from the PC: it makes them into what the Saturn plays")
-        action(sound, "settings", "Convert the sound chosen...", self.assets.sound_again, None,
-               "The one chosen in the Assets tab: to cut it, or make it smaller")
+        self.import_menu = menu("&Import")
+        self.import_menu.aboutToShow.connect(lambda: self.assets.import_menu_fill(self.import_menu))
+        self.assets.import_menu_fill(self.import_menu)          # some desktops don't open an empty one
 
         disc = menu("&Build")
         run = action(disc, "run", "Run", lambda: self.launch("run"), "F5", "Builds the disc and plays it in the emulator")
@@ -1577,7 +1587,8 @@ class Window(QMainWindow):
                                               "PNG (*.png)" if kind == "image" else SOUND_FILES)
         if not path:
             return
-        if not Path(path).resolve().is_relative_to(self.project.folder) or (kind == "wav" and not sound_fits(path)):
+        if not Path(path).resolve().is_relative_to(self.project.folder) or (
+                kind == "wav" and not sound_fits(path) and not is_music(path)):
             added = self.assets.add([path], "assets")       # from outside the project, or to convert
             if added:
                 self.set_and_show(name, added[0])
@@ -1623,6 +1634,9 @@ class Window(QMainWindow):
             if export["kind"] == "node":
                 form.addRow(export["name"], self.node_choice(export["name"], value, own))
                 continue
+            if export["kind"] == "scene":
+                form.addRow(export["name"], self.scene_choice(export["name"], value or export["text"]))
+                continue
             if value is None and export["kind"] == "bool":
                 value = export["text"] == "true"
             if value is None:
@@ -1634,6 +1648,16 @@ class Window(QMainWindow):
             field = self.fields[f"export.{export['name']}"] = self.field(export["name"], {"kind": export["kind"]}, value, self.set_export)
             field.setToolTip(f"The script's own: {export['text']}")
             form.addRow(export["name"], field)
+
+    def scene_choice(self, name, value):
+        """The list of the project's scenes, for a script's EXPORT(ScenePath, ...)."""
+        field = self.fields[f"export.{name}"] = QComboBox()
+        field.setToolTip("The script's own: a scene of the project")
+        paths = self.project.scene_paths()
+        field.addItems(paths if value in paths else [value, *paths])       # one that is gone is shown too
+        field.setCurrentIndex(field.findText(value))
+        field.currentTextChanged.connect(lambda path: self.set_export(name, path))
+        return field
 
     def node_choice(self, name, value, own):
         """The list of the scene's nodes, for a script's EXPORT(Node *, ...)."""

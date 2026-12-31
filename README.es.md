@@ -31,7 +31,8 @@ pip install -r requirements.txt
 > **Nota:** algunos sistemas no lo necesitan. Debian, Ubuntu y similares tienen sus propios paquetes, así que en ellos
 > puedes saltarte este paso y ejecutar `sudo apt install cmake ninja-build python3-pil python3-pyside6.qtwidgets`.
 
-Para importar MP3, OGG y otros sonidos, instala también FFmpeg: `sudo apt install ffmpeg`. Lo demás funciona sin él.
+Para importar MP3, OGG y otros sonidos, instala también FFmpeg: `sudo apt install ffmpeg`. Lo demás funciona sin él, salvo un
+juego con la música comprimida.
 
 **3. Inícialo:**
 
@@ -182,10 +183,10 @@ Es una copia: los cambios posteriores en una no llegan a la otra. Para eso, usa 
 
 ## Gestionar los assets
 
-La pestaña **Assets** tiene las imágenes (PNG) y los sonidos (WAV; [los demás se convierten](#importar-sonidos)) del proyecto. Elige uno para ver su tamaño, sus colores y qué
+La pestaña **Assets** tiene las imágenes (PNG) y los sonidos (WAV, u OGG para la música; [los demás se convierten](#importar-sonidos-y-música)) del proyecto. Elige uno para ver su tamaño, sus colores y qué
 nodos lo usan.
 
-- **Añadir archivos**: pulsa **Import...**, o suéltalos en la lista desde el gestor de archivos. Se copian al proyecto.
+- **Añadir archivos**: pulsa **Import > Pictures and sounds...**, aquí o en la barra de arriba, o suéltalos en la lista desde el gestor de archivos. Se copian al proyecto.
 - **Carpetas**: **New folder** crea una. Arrastra un archivo hasta ella, o haz clic derecho en él y elige **Move to**.
 - **Clic derecho** en un archivo para abrirlo, duplicarlo, renombrarlo, moverlo o borrarlo. También valen **F2**, **Ctrl+D** y
   **Del**: para el archivo si lo último en que hiciste clic fue esta lista, y si no, para el nodo.
@@ -194,19 +195,34 @@ nodos lo usan.
 Las escenas siguen lo que renombres o muevas aquí, también las carpetas. Si los mueves con el gestor de archivos, las
 escenas los pierden, y la pestaña dice cuáles: **Find them** los busca por su nombre en las otras carpetas, y las escenas usan esos.
 
-## Importar sonidos
+## Importar sonidos y música
 
-**Sound > Import sounds...** toma archivos MP3, OGG, WAV, FLAC y otros del PC y los convierte en lo que la Saturn reproduce: un
-WAV mono. Tus archivos quedan como están. Necesita FFmpeg.
+**Import > Sounds and music...**, en la barra de arriba o en la pestaña **Assets**, toma archivos MP3, OGG, WAV, FLAC y otros del
+PC y los convierte en lo que la Saturn reproduce. Tus archivos quedan como están. Necesita FFmpeg.
 
 1. Elige uno o más archivos. La ventana muestra la forma de cada uno y, en gris, lo que queda fuera.
 2. Indica dónde empieza y acaba, su fundido final (**Fade out**) y su calidad (**Quality**). **Listen** lo reproduce como quedará.
 3. Mira su tamaño: todos los sonidos de una escena comparten unos 500 KB. Son 11 segundos a 22 050 Hz y 16 bits, o 45 con la
-   calidad más baja, así que una canción entera no cabe.
+   calidad más baja. Uno más largo empieza como **Music**.
 4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer.
 
+**Music** es una pista del disco, como en un CD: puede ser larga, en estéreo, y no ocupa memoria de sonido. Un AudioPlayer la
+reproduce como cualquier sonido, con estas diferencias:
+
+- Suena una a la vez, y se detiene al cambiar de escena.
+- Con **loop**, hay un breve silencio antes de que vuelva a empezar.
+- Tiene que durar 4 segundos o más, y ocupa unos 10 MB del disco por minuto. En un CD caben unos 70 minutos.
+- El disco tiene más archivos, así que copia su carpeta entera.
+
+**Compression** guarda la música en un archivo pequeño en el proyecto, y en git: una canción de 2:20 pasa de 24 MB a unos 3. Queda
+como un OGG, que la compilación convierte en lo que el disco necesita, así que quien compile el juego necesita FFmpeg. En el
+disco ocupa lo mismo y el juego funciona igual. Para comprimir una canción que ya está en el proyecto, haz clic derecho en ella y
+elige **Convert...**: las escenas siguen al archivo nuevo.
+
+Un WAV mono es un sonido. Un OGG, o un WAV estéreo de 44 100 Hz y 16 bits, es música.
+
 La misma ventana se abre al soltar un archivo así en la pestaña **Assets**. Un WAV que la Saturn ya reproduce se copia sin
-preguntar. Para cortar o reducir un sonido del proyecto, elígelo ahí y usa **Sound > Convert the sound chosen...**
+preguntar. Para cortar o reducir un sonido del proyecto, haz clic derecho en él y elige **Convert...**
 
 ## Renombrar archivos
 
@@ -344,6 +360,18 @@ Una **ProgressBar** es una barra que se llena de **min_value** a **max_value**. 
 `demos/turtlo/scenes/hud.scene` es un ejemplo con imágenes: un caparazón por cada punto de salud, y las vidas. Turtlo envía la señal
 `health_changed`, y el nivel la conecta con el HUD, así que ninguno necesita saber dónde está el otro.
 
+## Lluvia, polvo y chispas
+
+Un **CPUParticles2D** lanza muchos cuadrados o líneas pequeños: lluvia, nieve, polvo, chispas. Son un solo nodo, así que 60 gotas
+no gastan más nodos que una, y cada una cuesta más o menos lo que dibujar una línea. La vista las muestra quietas, y la caja de
+puntos es donde empiezan.
+
+- **Lluvia**: un **emission_w** tan ancho como la pantalla, puesto encima de ella, **direction** 90 (abajo), **shape** line, y
+  **preprocess** para que ya esté cayendo. Dos nodos, uno con gotas más pequeñas y oscuras y un **z_index** menor, dan profundidad.
+- **Un estallido**: **one_shot** y **explosive** activados, **emitting** desactivado, y en un script `particles_restart($("Sparks"))`.
+
+`demos/turtlo/scenes/rain.scene` es un ejemplo, que usa la pantalla de game over. Se mueven con su nodo, y no tocan nada.
+
 ## Un proyecto
 
 | | |
@@ -354,7 +382,7 @@ Una **ProgressBar** es una barra que se llena de **min_value** a **max_value**. 
 | `assets/` | PNG y WAV |
 
 Nodos: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D, ProgressBar. Sus propiedades están en `saturnadot_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D, ProgressBar, CPUParticles2D. Sus propiedades están en `saturnadot_tools/nodes.py`.
 
 CharacterBody2D, StaticBody2D y Area2D llevan su caja incluida: no hay que añadir un CollisionShape2D.
 
@@ -403,11 +431,13 @@ void _process(Node *self)       /* en cada fotograma */
 | `_ready`, `_process`, `_exit_tree` | los mismos nombres, con `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
 | `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Es NULL si no se elige ninguno, y cuando se libera |
+| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Su ruta, que se elige en el inspector entre las escenas del proyecto |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |
 | `scene.instantiate()` + `add_child` | `spawn(parent, &scene_coin, x, y)` |
 | `queue_free()`, `change_scene_to_packed` | `queue_free(self)`, `change_scene(&scene_level)` |
+| `change_scene_to_file(next_scene)` | `change_scene_to_file(me->next_scene)`, o con la ruta: `change_scene_to_file("scenes/level.scene")` |
 | `died.emit()`, `connect` | `emit(SIGNAL_DIED)`, `signal_connect(...)` |
 | `await get_tree().create_timer(2).timeout` | `after(self, 120, function)` |
 | `move_and_slide()`, `is_on_floor()` | `move_and_slide(self)`, `self->body.on_floor` |

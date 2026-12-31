@@ -129,7 +129,7 @@
         "name": "JumpSound",
         "type": "AudioPlayer",
         "props": {
-          "sound": "assets/sounds/jump.wav",
+          "sound": "assets/sounds/sfx/jump.wav",
           "volume": 200
         }
       },
@@ -137,7 +137,7 @@
         "name": "AttackSound",
         "type": "AudioPlayer",
         "props": {
-          "sound": "assets/sounds/attack.wav",
+          "sound": "assets/sounds/sfx/attack.wav",
           "volume": 200
         }
       },
@@ -145,7 +145,7 @@
         "name": "HitSound",
         "type": "AudioPlayer",
         "props": {
-          "sound": "assets/sounds/attack_hit.wav"
+          "sound": "assets/sounds/sfx/attack_hit.wav"
         }
       }
     ]
