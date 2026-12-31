@@ -1,6 +1,6 @@
 #include "project.h"
 
-/* Walks to and fro on its floor. The pitchfork scares it away; touching it hurts. */
+/* Walks to and fro on its floor. The mace scares it away; touching it hurts. */
 SCRIPT(Bear)
 {
 	EXPORT(fx, speed, 0.5);
@@ -87,13 +87,14 @@ _process(Node *self)
 	}
 }
 
-/* Turtlo's pitchfork: other is Turtlo. */
+/* Turtlo's mace: other is Turtlo. */
 void
 bear_on_hit(Node *self, Node *other)
 {
 	if (me->scared > 0) {
 		return;
 	}
+	turtlo_landed_hit(other);
 	me->scared = me->scared_frames;
 	self->body.velocity_x = (self->x < other->x) ? -FX(1) : FX(1);
 	self->body.velocity_y = -FX(3);

@@ -19,6 +19,9 @@ SPRITE = {
     "frame": P("int", 0, "The frame shown first", min=0, max=4095),
     "flip_h": P("bool", False, "Turned left to right"),
     "centered": P("bool", True, "The position is its centre, not its top left"),
+    "rotation": P("fixed", 0, "Degrees, the way the clock goes, about its position. It turns the picture alone, not what is "
+                              "under it nor any box", min=-360, max=360),
+    "scale": P("fixed", 1, "1 its own size, 2 twice as large. The picture alone, as the rotation", min=0, max=16, step=0.1),
 }
 SHAPE = {
     "shape_x": P("int", -8, "The box's left, from the node", min=-512, max=512),
@@ -31,6 +34,8 @@ SHAPE = {
 SCREEN = (320, 224)     # NTSC, as libgame2d has it
 AUTOSCROLL = dict(min=-16, max=16, step=0.05)
 
+
+FILL_MODES = ["right", "left", "down", "up"]      # as saturnadot.h's FillMode
 
 TYPES = {
     "Node": {},
@@ -61,7 +66,10 @@ TYPES = {
                           "than 100, or a Parallax2D). The pink box shows it. It stops the view alone, not the player"),
         "smoothing": P("int", 0, "0 none; n moves 1/2^n of the way each frame", min=0, max=6),
     },
-    "CanvasLayer": {},
+    "CanvasLayer": {
+        "layer": P("int", 1, "Drawn over the layers with a smaller one, whatever the z_index. The scene is at 0; -1 is behind it",
+                   min=-128, max=127),
+    },
     "Parallax2D": {
         "texture": P("image", "", "A PNG drawn as a background, behind what is under it. It takes one of the scene's 4 maps",
                      optional=True),
@@ -77,6 +85,18 @@ TYPES = {
     "Label": {
         "text": P("str", "Label", "Up to 39 characters"),
         "color": P("color", [31, 31, 31]),
+    },
+    "ProgressBar": {
+        "min_value": P("int", 0, "The value of an empty bar", min=-32768, max=32767),
+        "max_value": P("int", 100, "The value of a full one", min=-32768, max=32767),
+        "value": P("int", 0, "What it starts with. A script changes it with progress_set_value(bar, value)", min=-32768, max=32767),
+        "width": P("int", 64, "In dots, with the border", min=1, max=320),
+        "height": P("int", 8, "In dots, with the border", min=1, max=224),
+        "fill_mode": P("enum", "right", "The way it fills up", values=FILL_MODES),
+        "color": P("color", [8, 28, 8], "What is full"),
+        "background": P("color", [4, 4, 6], "What is empty"),
+        "border": P("int", 1, "How thick, in dots; 0 for none", min=0, max=16),
+        "border_color": P("color", [31, 31, 31]),
     },
     "ColorRect": {
         "width": P("int", 32, "", min=0, max=1024),
@@ -104,11 +124,12 @@ C_TYPES = {
     "TileMap": "TILE_MAP", "Camera2D": "CAMERA_2D", "CanvasLayer": "CANVAS_LAYER", "Label": "LABEL",
     "ColorRect": "COLOR_RECT", "CharacterBody2D": "CHARACTER_BODY_2D", "StaticBody2D": "STATIC_BODY_2D",
     "Area2D": "AREA_2D", "Timer": "TIMER", "AudioPlayer": "AUDIO_PLAYER",
-    "Parallax2D": "PARALLAX_2D",
+    "Parallax2D": "PARALLAX_2D", "ProgressBar": "PROGRESS_BAR",
 }
 
 SIGNALS = ["body_entered", "body_exited", "area_entered", "area_exited", "timeout", "animation_finished"]
 SIGNAL_USER = 16
+SPRITE_LONGEST = 680    # as saturnadot.c's: the diagonal of the largest sprite the VDP1 can draw anywhere
 BAND_WAYS = ["horizontal", "vertical"]
 BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "X", "Y", "Z", "L", "R", "START"]
 
@@ -215,6 +236,26 @@ def picture_maps(node, width, height, line_scroll=True):
              "autoscroll": (gone, 0) if across else (0, gone),
              "props": {**whole["props"], "parallax_x" if across else "parallax_y": speed}}
             for i, ((start, speed, gone), end) in enumerate(zip(strips, ends))]
+
+
+def bar_parts(node):
+    """[(x, y, width, height, colour)] that a ProgressBar draws, from its corner: as _bar_draw() in saturnadot.c."""
+    get = lambda name: value(node, name)
+    border, width, height, way = get("border"), get("width"), get("height"), get("fill_mode")
+    parts = [(0, 0, width, height, get("border_color"))] if border else []
+    width, height = width - 2 * border, height - 2 * border
+    if width <= 0 or height <= 0:
+        return parts
+    parts.append((border, border, width, height, get("background")))
+    low, high = get("min_value"), get("max_value")
+    part = min(max(get("value"), low), high) - low
+    if part <= 0:
+        return parts
+    across = way in ("right", "left")
+    full = max(1, (width if across else height) * part // (high - low))
+    parts.append((border + (width - full if way == "left" else 0), border + (height - full if way == "up" else 0),
+                  full if across else width, height if across else full, get("color")))
+    return parts
 
 
 def properties(type_name):

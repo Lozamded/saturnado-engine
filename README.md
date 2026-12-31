@@ -5,7 +5,7 @@
 A 2D game engine for the Sega Saturn, inspired by Godot: scenes are trees of nodes, scripts are attached to nodes, and
 nodes talk by signals. It has its own desktop editor, and scripts are written in C. It runs on libgame2d, from
 [Janus](https://github.com/cheviman/saturn-fullset). The demo is *Turtlo*, a platformer with a
-turtle and his trident. A smaller one, *Moon Run*, has been played on an emulator and on a real Saturn with a SAROO.
+turtle and his spiked mace. A smaller one, *Moon Run*, has been played on an emulator and on a real Saturn with a SAROO.
 
 ## Start the engine
 
@@ -116,9 +116,9 @@ python3 saturnadot.py run demos/turtlo
 |---|---|
 | Left, right | Walks |
 | A or C | Jumps; a short press is a short jump |
-| B | Attacks with the trident; in the air, spins with it to both sides |
+| B | Attacks with the mace; in the air, spins with it to both sides |
 | Up + B | Attacks upwards, on the floor or in the air |
-| Down + B in the air | Falls on the trident, and bounces off what it hits |
+| Down + B in the air | Falls on the mace, and bounces off what it hits |
 | Down | Goes into his shell, where nothing hurts him |
 
 **The other demo**, `demos/moonrun`, is built and played the same way. Its controls: left and right to walk, A, B or C to jump,
@@ -311,6 +311,17 @@ void _process(Node *self)
 
 Choose the player in **target**. The limits still count: a camera at y 112 shows the first 224 dots of the level.
 
+## Show lives and health
+
+What goes on the screen and not in the level, such as lives, goes under a **CanvasLayer**: the camera doesn't move it, and it is
+drawn over the scene whatever the **z_index** of the sprites. With several, the one with the larger **layer** is on top; -1 is behind
+the scene's sprites. Only a TileMap with **front** is over them all.
+
+A **ProgressBar** is a bar that fills up from **min_value** to **max_value**. In a script, `progress_set_value($("Hud/Bar"), me->hp)`.
+
+`demos/turtlo/scenes/hud.scene` is an example with pictures: a shell for each health point, and the lives. Turtlo sends the signal
+`health_changed`, and the level connects it to the HUD, so neither has to know where the other is.
+
 ## A project
 
 | | |
@@ -321,12 +332,17 @@ Choose the player in **target**. The limits still count: a camera at y 112 shows
 | `assets/` | PNG and WAV |
 
 Nodes: Node, Node2D, Sprite2D, AnimatedSprite2D, TileMap, Camera2D, CanvasLayer, Label, ColorRect, CharacterBody2D,
-StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D. Their properties are in `saturnadot_tools/nodes.py`.
+StaticBody2D, Area2D, Timer, AudioPlayer, Parallax2D, ProgressBar. Their properties are in `saturnadot_tools/nodes.py`.
 
 A CharacterBody2D, a StaticBody2D and an Area2D each have their box in them: there is no CollisionShape2D to add.
 
 **Groups** are tags: write them in a node's **groups** in the inspector, with commas between them (`enemy, boss`).
 An Area2D in a group is a way to mark a place that only some scripts look for, such as where enemies turn around.
+
+A sprite's **rotation** (degrees, the way the clock goes) and **scale** (1 is its own size) are about the node's position, and change
+the picture alone: not the nodes under it, nor any box. The VDP1 turns it, so it takes one picture in memory for every angle, and
+two or three times the processor's time of a sprite as it is, which is little. Small pixel art looks rough at some angles: for a few turns, frames
+drawn by hand look better.
 
 To use a part of a scene again, right-click its node in the **Scene tree** and choose **Save as scene...**: it goes to a scene
 file of its own with all that is under it, and an instance of it takes its place.
@@ -377,6 +393,9 @@ void _process(Node *self)       /* every frame */
 | `$CollisionShape2D.shape.size.y = 18` | `self->body.shape.height = 18` (and `x`, `y`, `width`; CharacterBody2D only) |
 | `is_in_group("enemy")` | `is_in_group(node, GROUP_ENEMY)`, and `add_to_group`, `remove_from_group` |
 | `area.get_overlapping_areas()` | `area->area.overlaps[i]` and `area->area.count`, or `area_touching(area, GROUP_ENEMY)`: the first of a group, or NULL |
+| `$Sprite.rotation_degrees += 3` | `$("Sprite")->sprite.rotation += FX(3);` It is kept under a turn |
+| `$Sprite.scale = Vector2(2, 2)` | `$("Sprite")->sprite.scale = FX(2);` One number, both ways |
+| `$Bar.value = 5` | `progress_set_value($("Bar"), 5)` |
 | `clamp`, `lerp`, `move_toward`, `sign` | the same names |
 
 `me` works in any function that has a `Node *self`. A script's functions can be called from the others, as

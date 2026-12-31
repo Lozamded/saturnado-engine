@@ -1,0 +1,23 @@
+{
+  "root": {
+    "name": "Mace",
+    "type": "AnimatedSprite2D",
+    "script": "scripts/mace.c",
+    "props": {
+      "texture": "assets/sprites/mace.png",
+      "frame_w": 48,
+      "frame_h": 48,
+      "autoplay": "turn",
+      "animations": {
+        "turn": {
+          "first": 0,
+          "count": 8,
+          "ticks": 3,
+          "loop": true
+        }
+      },
+      "z_index": 11
+    }
+  },
+  "connections": []
+}

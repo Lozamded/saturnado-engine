@@ -92,6 +92,12 @@
               "ticks": 3,
               "loop": false
             },
+            "last_hit": {
+              "first": 29,
+              "count": 2,
+              "ticks": 4,
+              "loop": true
+            },
             "stand_up": {
               "frames": [
                 21,
@@ -107,7 +113,7 @@
         }
       },
       {
-        "name": "Fork",
+        "name": "Mace",
         "type": "Area2D",
         "props": {
           "x": 24,
@@ -117,6 +123,29 @@
           "shape_h": 16,
           "layer": 0,
           "mask": 2
+        }
+      },
+      {
+        "name": "JumpSound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/jump.wav",
+          "volume": 200
+        }
+      },
+      {
+        "name": "AttackSound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/attack.wav",
+          "volume": 200
+        }
+      },
+      {
+        "name": "HitSound",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/attack_hit.wav"
         }
       }
     ]

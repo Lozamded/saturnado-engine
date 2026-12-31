@@ -1,6 +1,6 @@
 #include "project.h"
 
-/* Flies to and fro in waves. The pitchfork knocks it down; touching it hurts. */
+/* Flies to and fro in waves. The mace knocks it down; touching it hurts. */
 SCRIPT(Wasp)
 {
 	EXPORT(fx, speed, 0.75);
@@ -81,13 +81,14 @@ _process(Node *self)
 	}
 }
 
-/* Turtlo's pitchfork: other is Turtlo. */
+/* Turtlo's mace: other is Turtlo. */
 void
 wasp_on_hit(Node *self, Node *other)
 {
 	if (me->dizzy > 0) {
 		return;
 	}
+	turtlo_landed_hit(other);
 	me->dizzy = me->dizzy_frames;
 	self->body.velocity_x = (self->x < other->x) ? -FX(1) : FX(1);
 	self->body.velocity_y = -FX(2);

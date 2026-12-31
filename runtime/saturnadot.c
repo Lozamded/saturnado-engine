@@ -1,6 +1,8 @@
 /* Saturnadot's runtime: the node tree, its frame, and what each type of node does. See saturnadot.h. */
 #include "saturnadot.h"
 
+#include <gamemath/fix16/fix16_trig.h>
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +19,7 @@ typedef struct Connection {
 typedef struct DrawItem {
 	Node *node;
 	int x, y;
+	int layer;
 } DrawItem;
 
 typedef struct Delay { Node *node; void (*fn)(Node *self); uint32_t frame; } Delay;	/* node: NULL if unused */
@@ -341,6 +344,8 @@ _node_new(const NodeDef *def, Node *parent)
 
 		node->sprite.frame = sprite->frame;
 		node->sprite.flip_h = sprite->flip_h;
+		node->sprite.rotation = sprite->rotation;
+		node->sprite.scale = sprite->scale;
 		node->sprite.animation = sprite->autoplay;
 		if (sprite->autoplay >= 0) {
 			node->sprite.frame = _animation_frame(&sprite->animations[sprite->autoplay], 0);
@@ -365,6 +370,18 @@ _node_new(const NodeDef *def, Node *parent)
 		node->rect.width = rect->width;
 		node->rect.height = rect->height;
 		node->rect.color = rect->color;
+		break;
+	}
+	case CANVAS_LAYER:
+		node->canvas.layer = ((const CanvasDef *)def->data)->layer;
+		break;
+	case PROGRESS_BAR: {
+		const BarDef * const bar = def->data;
+
+		node->bar.min = bar->min;
+		node->bar.max = bar->max;
+		node->bar.color = bar->color;
+		progress_set_value(node, bar->value);
 		break;
 	}
 	case CHARACTER_BODY_2D: {
@@ -779,6 +796,12 @@ label_set_text(Node *node, const char *format, ...)
 }
 
 void
+progress_set_value(Node *node, int value)
+{
+	node->bar.value = (int16_t)clamp(value, node->bar.min, node->bar.max);
+}
+
+void
 audio_play(Node *node)
 {
 #ifdef SATURNADOT_SOUND
@@ -1176,6 +1199,11 @@ _process(Node *node)
 	if ((node->script != NULL) && (node->script->process != NULL) && !(node->flags & FLAG_FREE_QUEUED)) {
 		node->script->process(node);
 	}
+	/* One that always turns would go past what fx holds in three minutes. */
+	if (((node->type == SPRITE_2D) || (node->type == ANIMATED_SPRITE_2D)) &&
+	    ((node->sprite.rotation >= FX(360)) || (node->sprite.rotation <= -FX(360)))) {
+		node->sprite.rotation %= FX(360);
+	}
 	for (Node *child = node->first_child; child != NULL; child = child->next) {
 		if (!(node->flags & FLAG_FREE_QUEUED)) {
 			_process(child);
@@ -1185,9 +1213,9 @@ _process(Node *node)
 
 /*
  * What the camera takes off, 0 under a CanvasLayer, and how far a Parallax2D above has gone by itself. In dots.
- * camera: the same as x and y, whatever Parallax2D there is above.
+ * camera: the same as x and y, whatever Parallax2D there is above. layer: the CanvasLayer's, 0 out of them.
  */
-typedef struct View { int x, y, gone_x, gone_y, camera_x, camera_y; } View;
+typedef struct View { int x, y, gone_x, gone_y, camera_x, camera_y, layer; } View;
 
 /*
  * A map repeats, so one that has gone further than drawTileMap takes is drawn a whole number of maps nearer. That number
@@ -1266,7 +1294,7 @@ _collect(Node *node, fx x, fx y, View view)
 
 	switch (node->type) {
 	case CANVAS_LAYER:
-		view = (View){ 0 };
+		view = (View){ .layer = node->canvas.layer };
 		break;
 	case PARALLAX_2D: {
 		const ParallaxDef * const def = node->def->data;
@@ -1310,15 +1338,18 @@ _collect(Node *node, fx x, fx y, View view)
 	case SPRITE_2D:
 	case ANIMATED_SPRITE_2D:
 	case LABEL:
-	case COLOR_RECT: {
+	case COLOR_RECT:
+	case PROGRESS_BAR: {
 		int i = _item_count++;
 
-		/* By z_index, in tree order within one: an insertion, as nearly all of them come in order. */
-		while ((i > 0) && (_items[i - 1].node->z_index > node->z_index)) {
+		/* By layer and then z_index, in tree order within one: an insertion, as nearly all of them come in order. */
+		while ((i > 0) && ((_items[i - 1].layer > view.layer) ||
+		    ((_items[i - 1].layer == view.layer) && (_items[i - 1].node->z_index > node->z_index)))) {
 			_items[i] = _items[i - 1];
 			i--;
 		}
-		_items[i] = (DrawItem){ node, fx_to_int(x) - view.x + view.gone_x, fx_to_int(y) - view.y + view.gone_y };
+		_items[i] = (DrawItem){ node, fx_to_int(x) - view.x + view.gone_x, fx_to_int(y) - view.y + view.gone_y,
+		    view.layer };
 		break;
 	}
 	default:
@@ -1326,6 +1357,99 @@ _collect(Node *node, fx x, fx y, View view)
 	}
 	for (Node *child = node->first_child; child != NULL; child = child->next) {
 		_collect(child, x, y, view);
+	}
+}
+
+/* Its border, what is empty and what is full, each over the one before. */
+static void
+_bar_draw(const Node *node, int x, int y)
+{
+	const BarDef * const def = node->def->data;
+	int width = def->width, height = def->height;
+
+	if (def->border > 0) {
+		drawRectangle(x, y, width, height, def->border_color);
+		x += def->border;
+		y += def->border;
+		width -= 2 * def->border;
+		height -= 2 * def->border;
+	}
+	if ((width <= 0) || (height <= 0)) {
+		return;
+	}
+	drawRectangle(x, y, width, height, def->background);
+
+	const bool across = (def->fill_mode == FILL_RIGHT) || (def->fill_mode == FILL_LEFT);
+	const int length = across ? width : height;
+	const int part = node->bar.value - node->bar.min;
+	int full = (node->bar.max > node->bar.min) ? length * part / (node->bar.max - node->bar.min) : 0;
+
+	if (part <= 0) {
+		return;
+	}
+	if (full == 0) {
+		full = 1;		/* a little left isn't none */
+	}
+	if (def->fill_mode == FILL_LEFT) {
+		x += width - full;
+	} else if (def->fill_mode == FILL_UP) {
+		y += height - full;
+	}
+	drawRectangle(x, y, across ? full : width, across ? height : full, node->bar.color);
+}
+
+#define SPRITE_LONGEST	680	/* a drawn sprite's diagonal: with more, a corner could be out of the VDP1's -1024..1023 */
+
+/* x, y: its node's place on the screen. */
+static void
+_sprite_draw(const Node *node, int x, int y)
+{
+	const SpriteDef * const def = node->def->data;
+	const Sprite * const sprite = _texture(def->texture);
+	const Flip flip = node->sprite.flip_h ? FLIP_HORIZONTAL : FLIP_NONE;
+	const int width = sprite->width, height = sprite->height;
+	const int longest = (width > height) ? width + height / 2 : height + width / 2;		/* the diagonal, or a bit more */
+	int scale = node->sprite.scale / (FX(1) / GAME_SCALE_ONE);
+
+	if (scale <= 0) {
+		return;
+	}
+	if (scale > SPRITE_LONGEST * GAME_SCALE_ONE / longest) {
+		scale = SPRITE_LONGEST * GAME_SCALE_ONE / longest;
+	}
+	if (node->sprite.rotation == 0) {
+		const int shown_width = (width * scale + GAME_SCALE_ONE / 2) / GAME_SCALE_ONE;
+		const int shown_height = (height * scale + GAME_SCALE_ONE / 2) / GAME_SCALE_ONE;
+
+		if (def->centered) {
+			x -= shown_width >> 1;
+			y -= shown_height >> 1;
+		}
+		if (scale == GAME_SCALE_ONE) {
+			drawSpriteFrame(*sprite, node->sprite.frame, x, y, flip);
+		} else {
+			drawSpriteScaled(*sprite, node->sprite.frame, x, y, shown_width, shown_height, flip);
+		}
+		return;
+	}
+
+	/* It turns about its node: its middle, or its top left if it isn't centered. drawSpriteRotated is given where one dot
+	 * goes, the last before the middle if there are two: how far that dot is from the node, turned and scaled. */
+	const angle_t angle = (angle_t)(node->sprite.rotation / 360);
+	const fx from_x = (def->centered ? 0 : width * FX(0.5)) - ((width & 1) ? 0 : FX(0.5));
+	const fx from_y = (def->centered ? 0 : height * FX(0.5)) - ((height & 1) ? 0 : FX(0.5));
+	fx sine, cosine;
+
+	fix16_sincos(angle, &sine, &cosine);
+	sine = sine / GAME_SCALE_ONE * scale;
+	cosine = cosine / GAME_SCALE_ONE * scale;
+	x += fx_to_int(((def->centered && (width & 1)) ? FX(0.5) : 0) + fx_mul(from_x, cosine) - fx_mul(from_y, sine));
+	y += fx_to_int(((def->centered && (height & 1)) ? FX(0.5) : 0) + fx_mul(from_x, sine) + fx_mul(from_y, cosine));
+
+	const int reach = longest * scale / (2 * GAME_SCALE_ONE) + 2;
+
+	if ((x + reach >= 0) && (x - reach < GAME_WIDTH) && (y + reach >= 0) && (y - reach < GAME_HEIGHT)) {
+		drawSpriteRotated(*sprite, node->sprite.frame, x, y, angle, scale, flip);
 	}
 }
 
@@ -1337,7 +1461,7 @@ _draw(void)
 	_view(&view_x, &view_y);
 	_item_count = 0;
 	if (_root != NULL) {
-		_collect(_root, 0, 0, (View){ view_x, view_y, 0, 0, view_x, view_y });
+		_collect(_root, 0, 0, (View){ view_x, view_y, 0, 0, view_x, view_y, 0 });
 	}
 	for (int i = 0; i < _item_count; i++) {
 		const Node * const node = _items[i].node;
@@ -1348,16 +1472,10 @@ _draw(void)
 			drawText(node->label.text, x, y, node->label.color);
 		} else if (node->type == COLOR_RECT) {
 			drawRectangle(x, y, node->rect.width, node->rect.height, node->rect.color);
+		} else if (node->type == PROGRESS_BAR) {
+			_bar_draw(node, x, y);
 		} else {
-			const SpriteDef * const def = node->def->data;
-			const Sprite * const sprite = _texture(def->texture);
-
-			if (def->centered) {
-				x -= sprite->width >> 1;
-				y -= sprite->height >> 1;
-			}
-			drawSpriteFrame(*sprite, node->sprite.frame, x, y,
-			    node->sprite.flip_h ? FLIP_HORIZONTAL : FLIP_NONE);
+			_sprite_draw(node, x, y);
 		}
 	}
 }

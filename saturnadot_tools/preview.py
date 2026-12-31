@@ -3,6 +3,7 @@ are the judges of the picture, and the text's font here isn't theirs."""
 import json
 import re
 import shlex
+from math import cos, pi, sin
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -78,9 +79,9 @@ def frame_image(project, lines, frame):
             tile_map(call)
     for call in calls:
         words = shlex.split(call)
-        if words[0] == "drawSpriteFrame":
+        if words[0] in ("drawSpriteFrame", "drawSpriteScaled", "drawSpriteRotated"):
             texture = sprites[words[1]]
-            number, x, y, flip = map(int, words[2:6])
+            number, x, y, *shape, flip = map(int, words[2:])
             source = picture(project.folder / texture["path"])
             w, h = texture["w"], texture["h"]
             columns = source.width // w
@@ -88,6 +89,18 @@ def frame_image(project, lines, frame):
             cell = source.crop((left, top, left + w, top + h))
             if flip & 1:
                 cell = cell.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            if words[0] == "drawSpriteScaled":
+                if 0 in shape:
+                    continue
+                cell = cell.resize(shape, Image.Resampling.NEAREST)
+            elif words[0] == "drawSpriteRotated":
+                # x, y is where the dot (w - 1) // 2, (h - 1) // 2 goes: for each dot of the screen, the cell's that it shows
+                turn, scale = shape[0] * 2 * pi / 65536, shape[1] / 256
+                c, s = cos(turn) / scale, sin(turn) / scale
+                x, y = x + .5, y + .5
+                cell = cell.transform(image.size, Image.Transform.AFFINE, (
+                    c, s, (w - 1) // 2 + .5 - c * x - s * y, -s, c, (h - 1) // 2 + .5 + s * x - c * y))
+                x, y = 0, 0
             image.paste(cell, (x, y), cell)
         elif words[0] == "drawRectangle":
             x, y, w, h = map(int, words[1:5])

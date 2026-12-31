@@ -1,0 +1,101 @@
+{
+  "root": {
+    "name": "Hud",
+    "type": "CanvasLayer",
+    "script": "scripts/hud.c",
+    "children": [
+      {
+        "name": "Shells",
+        "type": "Node2D",
+        "props": {
+          "x": 32,
+          "y": 24
+        },
+        "children": [
+          {
+            "name": "Shell1",
+            "type": "Sprite2D",
+            "props": {
+              "texture": "assets/sprites/hud.png",
+              "frame_w": 32,
+              "frame_h": 24
+            }
+          },
+          {
+            "name": "Shell2",
+            "type": "Sprite2D",
+            "props": {
+              "x": 34,
+              "texture": "assets/sprites/hud.png",
+              "frame_w": 32,
+              "frame_h": 24
+            }
+          },
+          {
+            "name": "Shell3",
+            "type": "Sprite2D",
+            "props": {
+              "x": 68,
+              "texture": "assets/sprites/hud.png",
+              "frame_w": 32,
+              "frame_h": 24
+            }
+          }
+        ]
+      },
+      {
+        "name": "Lives",
+        "type": "Node2D",
+        "props": {
+          "x": 262,
+          "y": 24
+        },
+        "children": [
+          {
+            "name": "Face",
+            "type": "Sprite2D",
+            "props": {
+              "texture": "assets/sprites/hud.png",
+              "frame_w": 32,
+              "frame_h": 24,
+              "frame": 2
+            }
+          },
+          {
+            "name": "Times",
+            "type": "Sprite2D",
+            "props": {
+              "x": 18,
+              "y": -1,
+              "texture": "assets/sprites/numbers.png",
+              "frame": 10
+            }
+          },
+          {
+            "name": "Count",
+            "type": "Sprite2D",
+            "props": {
+              "x": 30,
+              "y": -1,
+              "texture": "assets/sprites/numbers.png",
+              "frame": 4
+            }
+          }
+        ]
+      },
+      {
+        "name": "Clear",
+        "type": "Sprite2D",
+        "props": {
+          "x": 160,
+          "y": -64,
+          "visible": false,
+          "texture": "assets/sprites/level_clear.png",
+          "frame_w": 216,
+          "frame_h": 128
+        }
+      }
+    ]
+  },
+  "connections": []
+}

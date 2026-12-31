@@ -21,6 +21,11 @@ def quiet(_):
     pass
 
 
+def clear_y(folder):
+    """Where LEVEL CLEAR stops: the HUD's script says it."""
+    return int(re.search(r"clear_y, (\d+)", (folder / "game/scripts/hud.c").read_text())[1])
+
+
 def run_right(jumps):
     """Start at the title, then right all along, with a 24-frame jump at each of these frames."""
     lines = ["5 1 START", "8 1 -", "20 1 RIGHT"]
@@ -50,11 +55,9 @@ class Demo(unittest.TestCase):
         project = Project(ROOT / "demos/turtlo")
         program = build.build(project, "host", quiet)
         # The title: its text blinks, and only START leaves it.
-        texts = [["Press Start" in line for line in frame.splitlines() if line.startswith("drawText")]
-                 for frame in "\n".join(build.simulate(program, 100, "10 1 A\n12 1 X\n")).split("endFrame")][:100]
-        self.assertTrue(all(texts), "it left the title")
-        shown = [any(frame) for frame in texts]
-        self.assertEqual(sum(a != b for a, b in zip(shown, shown[1:])), 3)
+        frames = "\n".join(build.simulate(program, 130, "10 1 A\n12 1 X\n")).split("endFrame")[:130]
+        shown = ["Press Start" in frame for frame in frames]
+        self.assertEqual((sum(a != b for a, b in zip(shown, shown[1:])), shown[-1]), (4, True))
         title = 3       # frames, and then the level
         lines = build.simulate(program, 260 + title, "\n".join(("2 1 START", *(f"{frame + title} 1 {keys}" for frame, keys in (
             (0, "X"), (5, "B"), (8, "X"), (40, "UP+B"), (43, "X"), (80, "A"), (95, "B"), (98, "X"), (140, "A"),
@@ -63,6 +66,213 @@ class Demo(unittest.TestCase):
         played = {int(m[1]) for line in lines if (m := re.match(r"drawSpriteFrame \d+ (\d+)", line))}
         # the thrust, upwards, the spin, downwards and into his shell
         self.assertLessEqual({8, 23, 24, 25, 26, 12, 13, 14, 15, 27, 28, 22}, played)
+
+    def test_turtlo_loses_shells_and_lives_and_the_game(self):
+        """Walking right into every enemy: the HUD tells it, and after the last life, GAME OVER and the title."""
+        program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
+        seen, began, frame, leaving = [], [], [], []
+        for line in build.simulate(program, 4500, "2 1 START\n5 1 RIGHT\n"):
+            if not line.startswith("endFrame"):
+                frame.append(line)
+                continue
+            title = any("Press Start" in call for call in frame)
+            leaving.append(any(re.match(r"drawSpriteFrame \d+ (29|30) ", call) for call in frame))
+            shells = [int(m[1]) for call in frame if (m := re.match(r"drawSpriteFrame \d+ (\d+) (?:16|50|84) 12 0$", call))]
+            lives = [int(m[1]) for call in frame if (m := re.match(r"drawSpriteFrame \d+ (\d+) 284 15 0$", call))]
+            over = any(re.match(r"drawSpriteFrame \d+ 0 72 20 0$", call) for call in frame)
+            now = "title" if title else "over" if over else (lives[0], shells.count(0)) if lives and len(shells) == 3 else None
+            if now and (not seen or seen[-1] != now):
+                seen.append(now)
+                began.append(int(line.split()[1]))
+            frame = []
+        # He may fall with shells left, but never skips one, nor a life.
+        self.assertEqual((seen[0], seen[1], seen[-3:]), ("title", (4, 3), [(0, 0), "over", "title"]), seen)
+        self.assertEqual(began[-1] - began[-2], 300)
+        # Each last hit has him leave the view, his eyes out.
+        self.assertEqual(sum(b and not a for a, b in zip(leaving, leaving[1:])), sum(now[1] == 0 for now in seen[1:-3]))
+        self.assertEqual(sorted({life for life, _ in seen[1:-3]}), [1, 2, 3, 4])
+        for before, after in zip(seen[1:-3], seen[2:-3]):
+            self.assertIn(after, ((before[0], before[1] - 1), (before[0] - 1, 3)), seen)
+        # START leaves it sooner, but not at once, and the same press doesn't leave the title too.
+        over = began[-2]
+        lines = build.simulate(program, over + 100, f"2 1 START\n5 1 RIGHT\n{over + 10} 1 START\n{over + 12} 1 X\n"
+                                                    f"{over + 60} 1 START\n{over + 62} 1 X\n")
+        frames = "\n".join(lines).split("endFrame")
+        title = [i + 1 for i, text in enumerate(frames) if "Press Start" in text and i > over]
+        self.assertIn(title[0] - over, (60, 61, 62))
+        self.assertFalse(any(re.search(r"drawSpriteFrame \d+ \d+ 16 12 0", text) for text in frames[title[0]:]))
+
+    def test_turtlo_falls_off_the_level_and_only_his_mace_comes_up(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copytree(ROOT / "demos/turtlo", folder / "game", ignore=shutil.ignore_patterns("build", "old"))
+
+        def play(frames):
+            program = build.build(Project(folder / "game"), "host", quiet)
+            return "\n".join(build.simulate(program, frames, "2 1 START\n5 1 LEFT\n")).split("endFrame")
+
+        # The wall at the level's left edge stops him.
+        walking = [re.findall(r"drawSpriteFrame \d+ [1-4] (-?\d+) 136 1\n", text) for text in play(150)]
+        self.assertTrue(walking[60])
+        self.assertEqual(walking[60], walking[140])
+        # Without it he falls there.
+        path = folder / "game/scenes/level1.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["children"] = [c for c in scene["root"]["children"] if c["name"] != "LeftWall"]
+        path.write_text(scene_text(scene))
+        frames = play(400)
+        lost = next(i for i, text in enumerate(frames) if re.search(r"drawSpriteFrame \d+ 3 284 15 0\n", text))
+        turtlo = re.search(r"drawSpriteFrame (\d+) [1-4] -?\d+ -?\d+ 1\n", frames[10])[1]
+        alone = frames[lost - 90:lost - 1]
+        self.assertFalse(any(f"drawSpriteFrame {turtlo} " in text for text in alone))
+        self.assertIn(f"drawSpriteFrame {turtlo} ", frames[lost - 92])
+        before = set(re.findall(r"drawSpriteFrame (\d+) ", frames[10]))
+        mace = [(int(m[2]), int(m[3])) for text in alone
+                for m in re.finditer(r"drawSpriteFrame (\d+) [0-7] (-?\d+) (-?\d+) ", text) if m[1] not in before]
+        self.assertEqual(len({x for x, _ in mace}), 1)      # straight up, and down again
+        self.assertLess(min(y for _, y in mace), 100)
+        self.assertGreater(mace[-1][1], 200)
+
+    def test_turtlo_clears_the_level(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copytree(ROOT / "demos/turtlo", folder / "game", ignore=shutil.ignore_patterns("build", "old"))
+        path = folder / "game/scenes/level1.scene"
+        whole = json.loads(path.read_text())
+        clear = json.loads((folder / "game/scenes/hud.scene").read_text())["root"]["children"][-1]["props"]
+        left = 160 - clear["frame_w"] // 2
+
+        def play(frames, inputs, turtlo, bear=None):
+            """The frames where LEVEL CLEAR is, and then the title; with one enemy at most."""
+            scene = json.loads(json.dumps(whole))
+            children = scene["root"]["children"]
+            goal = next(c for c in children if c["name"] == "Goal")["props"]["x"]
+            bears = [c for c in children if c.get("instance", "").endswith(("bear.scene", "wasp.scene", "eagle.scene"))]
+            scene["root"]["children"] = [c for c in children if c not in bears[bear is not None:]]
+            next(c for c in children if c["name"] == "Turtlo")["props"]["x"] = turtlo(goal)
+            if bear:
+                bears[0].update(instance="scenes/bear.scene", props={"x": bear(goal), "y": 190})
+            path.write_text(scene_text(scene))
+            text = "\n".join(build.simulate(build.build(Project(folder / "game"), "host", quiet), frames, inputs))
+            shown = [bool(re.search(rf"drawSpriteFrame \d+ 0 {left} -?\d+ 0\n", part)) for part in text.split("endFrame")]
+            title = ["Press Start" in part for part in text.split("endFrame")]
+            return shown, title, text.split("endFrame")
+
+        shown, title, frames = play(500, "2 1 START\n5 1 RIGHT\n", lambda goal: goal - 60)
+        first = shown.index(True)
+        self.assertLess(first, 60)
+        self.assertEqual(sum(shown), 301)       # the one in which it changes the scene too
+        self.assertTrue(any(title[first + 301:first + 303]))
+        still = [re.findall(r"drawSpriteFrame \d+ 26 (-?\d+ -?\d+) 0\n", frames[first + n]) for n in (200, 290)]
+        self.assertTrue(still[0] and still[0] == still[1], still)       # the mace up, though RIGHT is still held
+        self.assertIn(f" 0 {left} {clear_y(folder) - 64} 0\n", frames[first + 200])
+        # An enemy that walks by the flag doesn't clear the level, even one that is on Turtlo's layer.
+        enemy = folder / "game/scenes/bear.scene"
+        scene = json.loads(enemy.read_text())
+        scene["root"]["props"]["layer"] = 1
+        enemy.write_text(scene_text(scene))
+        shown, _, _ = play(300, "2 1 START\n5 1 X\n", lambda goal: goal - 100, lambda goal: goal + 20)
+        self.assertFalse(any(shown))
+
+    def scene_lines(self, children, frames=2, script=None):
+        """What a project with these nodes alone draws."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", "Game")
+        root = {"name": "Main", "type": "Node2D", "children": children}
+        if script:
+            (folder / "game/scripts/main.c").write_text(script)
+            root["script"] = "scripts/main.c"
+        (folder / "game/scenes/main.scene").write_text(json.dumps({"root": root, "connections": []}))
+        lines = build.simulate(build.build(Project(folder / "game"), "host", quiet), frames, "")
+        ends = [i for i, line in enumerate(lines) if line.startswith("endFrame")]
+        return [line for line in lines[ends[-2] + 1:ends[-1]] if line.startswith("draw")]
+
+    def sprite_boxes(self, *sprites, frames=2, script=None):
+        """Those Sprite2D, 16x8 and red on the left, each in the middle of its own 80x56 dots of the screen. The last frame's
+        calls that draw them, and what is seen of each from there: its box, and its first and last dots' colours."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", "Game")
+        picture = Image.new("RGBA", (16, 8), (248, 0, 0, 255))
+        picture.paste((0, 0, 248, 255), (8, 0, 16, 8))
+        (folder / "game/assets").mkdir(exist_ok=True)
+        picture.save(folder / "game/assets/flag.png")
+        places = [(40 + i % 4 * 80, 28 + i // 4 * 56) for i in range(len(sprites))]
+        children = [{"name": f"Flag{i}", "type": "Sprite2D", "props": {
+            "x": x, "y": y, "texture": "assets/flag.png", "frame_w": 16, "frame_h": 8, **props}}
+            for i, ((x, y), props) in enumerate(zip(places, sprites))]
+        if script:
+            (folder / "game/scripts/main.c").write_text(script)
+            children[0]["script"] = "scripts/main.c"
+        root = {"name": "Main", "type": "Node2D", "children": children}
+        (folder / "game/scenes/main.scene").write_text(json.dumps({"root": root, "connections": []}))
+        project = Project(folder / "game")
+        project.settings["background"] = [0, 0, 0]
+        lines = build.simulate(build.build(project, "host", quiet), frames, "")
+        ends = [i for i, line in enumerate(lines) if line.startswith("endFrame")]
+        shown = preview.frame_image(project, lines, int(lines[ends[-1]].split()[1]))
+        seen = []
+        for x, y in places:
+            part = shown.crop((x - 40, y - 28, x + 40, y + 28))
+            box = part.getbbox()
+            name = lambda *dot: {(248, 0, 0): "red", (0, 0, 248): "blue"}.get(part.getpixel(dot))
+            seen.append(box and (box[0] - 40, box[1] - 28, box[2] - 40, box[3] - 28, name(*box[:2]), name(box[2] - 1, box[3] - 1)))
+        return [line.split()[0][10:] for line in lines[ends[-2]:ends[-1]] if line.startswith("drawSprite")], seen
+
+    def test_a_sprite_turns_and_scales_about_its_node(self):
+        calls, seen = self.sprite_boxes(
+            {}, {"rotation": 90}, {"rotation": 180}, {"rotation": -90}, {"rotation": 360}, {"centered": False, "rotation": 90},
+            {"scale": 2}, {"scale": 0.5}, {"centered": False, "scale": 2}, {"scale": 0}, {"rotation": 90, "flip_h": True},
+            {"x": -30, "rotation": 45}, {"rotation": 90, "scale": 2})
+        self.assertEqual(calls, ["Frame", "Rotated", "Rotated", "Rotated", "Frame", "Rotated", "Scaled", "Scaled", "Scaled", "Rotated",
+                                 "Rotated"])        # neither the one of no size nor the one out of the view
+        self.assertEqual(seen[:12], [
+            (-8, -4, 8, 4, "red", "blue"), (-4, -8, 4, 8, "red", "blue"), (-8, -4, 8, 4, "blue", "red"),
+            (-4, -8, 4, 8, "blue", "red"), (-8, -4, 8, 4, "red", "blue"), (-8, 0, 0, 16, "red", "blue"),
+            (-16, -8, 16, 8, "red", "blue"), (-4, -2, 4, 2, "red", "blue"), (0, 0, 32, 16, "red", "blue"), None,
+            (-4, -8, 4, 8, "blue", "red"), None])
+        # Its middle falls between two dots.
+        self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(seen[12], (-8, -16, 8, 16))), seen[12])
+
+    def test_a_script_turns_a_sprite_for_as_long_as_it_wants(self):
+        # 7 degrees a frame go past what fx holds at the 4,681st: 5,040 are 98 turns.
+        script = '#include "project.h"\nSCRIPT(Main) { int frames; };\nvoid _process(Node *self)\n{\n'
+        self.assertEqual(self.sprite_boxes({}, frames=5040, script=script + "\tself->sprite.rotation += FX(7);\n}\n"),
+                         (["Frame"], [(-8, -4, 8, 4, "red", "blue")]))
+        # As large as a script asks, it stays within what the VDP1 can draw: past it, Janus stops the game.
+        calls, _ = self.sprite_boxes({}, frames=41, script=script + (
+            "\tself->sprite.scale = FX(900);\n\tself->sprite.rotation = (++me->frames & 1) * FX(45);\n"
+            "\tself->x = me->frames * FX(20) - FX(400);\n}\n"))
+        self.assertEqual(calls, ["Rotated"])
+
+    def test_a_canvas_layer_is_over_the_scene_whatever_the_z_index(self):
+        box = lambda x, z=0: {"name": f"Box{x}", "type": "ColorRect", "props": {"x": x, "z_index": z}}
+        layer = lambda name, number, *inside: {"name": name, "type": "CanvasLayer", "props": {"layer": number}, "children": list(inside)}
+        lines = self.scene_lines([layer("Top", 2, box(1, -5)), layer("Hud", 1, box(2, 3), box(3)), layer("Behind", -1, box(4, 900)),
+                                  box(5, 1000), box(6)])
+        self.assertEqual([int(line.split()[1]) for line in lines], [4, 6, 5, 3, 2, 1])
+
+    def test_a_progress_bar(self):
+        bar = lambda name, y, **props: {"name": name, "type": "ProgressBar", "props": {
+            "y": y, "width": 52, "height": 12, "max_value": 10, "value": 3, **props}}
+        bars = [bar("Right", 0), bar("Left", 20, fill_mode="left"), bar("Up", 40, fill_mode="up", border=0),
+                bar("Down", 60, fill_mode="down", border=2), bar("Little", 80, max_value=1000, value=1), bar("Empty", 100, value=-4),
+                bar("Thin", 120, height=2), bar("Set", 140)]
+        lines = self.scene_lines(bars, script='''#include "project.h"
+SCRIPT(Main) { };
+void _ready(Node *self) { progress_set_value($("Set"), 99); }
+''')
+        drawn = [tuple(map(int, line.split()[1:5])) for line in lines]
+        bars[-1]["props"]["value"] = 99
+        expected = [(x, b["props"]["y"] + y, w, h) for b in bars for x, y, w, h, _ in nodes.bar_parts(b)]    # the editor's
+        self.assertEqual(drawn, expected)
+        full = [d for d in drawn if d[1] < 20][-1], [d for d in drawn if 20 <= d[1] < 40][-1], [d for d in drawn if 40 <= d[1] < 60][-1]
+        self.assertEqual(full, ((1, 1, 15, 10), (36, 21, 15, 10), (0, 49, 52, 3)))
+        self.assertIn((1, 81, 1, 10), drawn)
+        self.assertIn((1, 141, 50, 10), drawn)
+        with self.assertRaisesRegex(ProjectError, "less than its max_value"):
+            self.scene_lines([bar("Wrong", 0, min_value=10)])
 
     def test_an_animation_plays_its_frames_in_any_order(self):
         folder = Path(tempfile.mkdtemp())
@@ -344,10 +554,10 @@ class Demo(unittest.TestCase):
         self.assertTrue(any('"COINS 1"' in line for line in lines))
         self.assertTrue(any(line.startswith("drawRectangle") for line in lines))
 
-    def sounds(self, lines):
+    def sounds(self, lines, assets=ROOT / "demos/moonrun/assets"):
         """The WAVs played, in order: the trace names a sound by its load, and a load by its length."""
         lengths, loaded, played = {}, {}, []
-        for path in (ROOT / "demos/moonrun/assets").glob("*.wav"):
+        for path in assets.glob("*.wav"):
             with wave.open(str(path)) as f:
                 lengths[f.getnframes()] = path.stem
         for line in lines:
@@ -365,6 +575,14 @@ class Demo(unittest.TestCase):
         self.assertIn("stomp", won)
         self.assertEqual(won.count("clear"), 1)
         self.assertIn("hurt", self.sounds(self.play(400, run_right([]))))
+
+    def test_turtlo_is_heard(self):
+        """A jump, an attack that hits nothing, and one that hits a bear: one sound, though they touch for several frames."""
+        program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
+        keys = [(2, "START"), (5, "RIGHT"), (60, "RIGHT+A"), (70, "RIGHT"), (110, "RIGHT+B"), (113, "RIGHT"), (136, "RIGHT+B"),
+                (139, "RIGHT"), (170, "X")]
+        lines = build.simulate(program, 200, "".join(f"{frame} 1 {held}\n" for frame, held in keys))
+        self.assertEqual(self.sounds(lines, ROOT / "demos/turtlo/assets/sounds"), ["jump", "attack", "attack", "attack_hit"])
 
     def test_signal_from_a_timer_blinks_the_text(self):
         lines = self.play(70)

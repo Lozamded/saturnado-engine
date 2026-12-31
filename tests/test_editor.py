@@ -802,6 +802,43 @@ class Editor(unittest.TestCase):
             window.settings_apply(dialog.changed())
         self.assertEqual(project.settings, settings)
 
+    def test_the_view_draws_a_bar_and_puts_the_layers_in_order(self):
+        window = self.window
+        red, blue = [31, 0, 0], [0, 0, 31]
+        window.document.scene = {"root": {"name": "One", "type": "Node2D", "children": [
+            {"name": "Hud", "type": "CanvasLayer", "children": [{"name": "Bar", "type": "ProgressBar", "props": {
+                "width": 100, "height": 40, "border": 0, "value": 50, "color": red, "background": blue}}]},
+            {"name": "Over", "type": "ColorRect", "props": {"width": 200, "height": 200, "z_index": 900}}]}, "connections": []}
+        window.document.selected = (0, 0)
+        window.refresh()
+        self.assertEqual(window.fields["fill_mode"].currentText(), "right")
+        shot = window.viewport.grab().toImage()
+        dot = lambda x, y: shot.pixelColor(self.at(x, y)).getRgb()[:3]
+        self.assertEqual((dot(20, 20), dot(80, 20), dot(80, 60)), ((255, 0, 0), (0, 0, 255), (255, 255, 255)))
+
+    def test_the_view_turns_and_scales_a_sprite(self):
+        window = self.window
+        picture = Image.new("RGB", (16, 8), (255, 0, 0))
+        picture.paste((0, 0, 255), (8, 0, 16, 8))
+        picture.save(self.folder / "assets/flag.png")
+        window.document.scene = {"root": {"name": "One", "type": "Node2D", "children": [
+            {"name": "Flag", "type": "Sprite2D", "props": {
+                "x": 60, "y": 60, "texture": "assets/flag.png", "frame_w": 16, "frame_h": 8, "rotation": 90, "scale": 2}}]},
+            "connections": []}
+        window.document.selected = (0,)
+        window.refresh()
+        shot = window.viewport.grab().toImage()
+        dot = lambda x, y: shot.pixelColor(self.at(x, y)).getRgb()[:3]
+        self.assertEqual((dot(60, 48), dot(60, 72)), ((255, 0, 0), (0, 0, 255)))
+        box = next(b for w, b in window.viewport.boxes if w == (0,))
+        self.assertEqual([round(v) for v in box.getRect()], [52, 44, 16, 32])
+        window.fields["rotation"].setValue(0)
+        window.fields["scale"].setValue(1)
+        self.app.processEvents()
+        window.viewport.repaint()
+        box = next(b for w, b in window.viewport.boxes if w == (0,))
+        self.assertEqual([round(v) for v in box.getRect()], [52, 56, 16, 8])
+
     def test_a_node_is_copied_to_another_scene(self):
         window = self.window
         with mock.patch.object(QMessageBox, "warning") as warning:

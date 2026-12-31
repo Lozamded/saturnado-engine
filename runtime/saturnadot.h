@@ -105,7 +105,7 @@ typedef struct Script {
 /* Node types. */
 typedef enum NodeType {
 	NODE, NODE_2D, SPRITE_2D, ANIMATED_SPRITE_2D, TILE_MAP, CAMERA_2D, CANVAS_LAYER, LABEL, COLOR_RECT,
-	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER, PARALLAX_2D
+	CHARACTER_BODY_2D, STATIC_BODY_2D, AREA_2D, TIMER, AUDIO_PLAYER, PARALLAX_2D, PROGRESS_BAR
 } NodeType;
 
 /* What the scene compiler writes: const tables, read from the disc's program as they are. */
@@ -123,6 +123,7 @@ typedef struct SpriteDef {
 	uint8_t animation_count;
 	int8_t autoplay;		/* an animation, or -1 */
 	const AnimationDef *animations;
+	fx rotation, scale;
 } SpriteDef;
 
 /* A strip of a Parallax2D's texture, from its start to the next one's. */
@@ -156,6 +157,18 @@ typedef struct CameraDef {
 
 typedef struct LabelDef { const char *text; Color color; } LabelDef;
 typedef struct RectDef { int16_t width, height; Color color; } RectDef;
+typedef struct CanvasDef { int16_t layer; } CanvasDef;
+
+/* The way a ProgressBar fills up. */
+typedef enum FillMode { FILL_RIGHT, FILL_LEFT, FILL_DOWN, FILL_UP } FillMode;
+
+typedef struct BarDef {
+	int16_t min, max, value;
+	int16_t width, height;		/* the border too */
+	uint8_t fill_mode, border;
+	Color color, background, border_color;
+} BarDef;
+
 typedef struct ShapeDef { int16_t x, y, width, height; uint8_t layer, mask; } ShapeDef;
 typedef struct TimerDef { uint16_t frames; bool one_shot, autostart; } TimerDef;
 typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; } AudioDef;
@@ -205,7 +218,7 @@ typedef struct Project {
 /* A node. Scripts read and write x, y, visible, z_index and the type's own fields; the rest is the engine's. */
 struct Node {
 	fx x, y;			/* from the parent */
-	int16_t z_index;		/* larger is drawn over; ties go in tree order */
+	int16_t z_index;		/* larger is drawn over, in its CanvasLayer; ties go in tree order */
 	bool visible;			/* hides the children too */
 	uint8_t type;
 	uint8_t flags;
@@ -223,10 +236,14 @@ struct Node {
 			uint16_t step;		/* how far into it */
 			uint16_t ticks;
 			bool finished;
+			fx rotation;		/* degrees, the way the clock goes; the engine keeps it under a turn */
+			fx scale;		/* FX(1) its own size, 0 nothing. Neither changes its children, nor any box */
 		} sprite;
 		struct { fx x, y; bool current, placed; } camera;	/* x, y: the view's centre */
 		struct { char text[SATURNADOT_LABEL_SIZE]; Color color; } label;
 		struct { int16_t width, height; Color color; } rect;
+		struct { int16_t layer; } canvas;	/* larger is drawn over; the scene is at 0 */
+		struct { int16_t min, max, value; Color color; } bar;	/* value: by progress_set_value */
 		struct {
 			fx velocity_x, velocity_y;		/* dots a frame */
 			bool on_floor, on_wall, on_ceiling;
@@ -278,6 +295,7 @@ Node *area_touching(const Node *area, int group);	/* the first of that group tha
 void timer_start(Node *timer, int frames);		/* 0: the scene's frames */
 void timer_stop(Node *timer);
 void label_set_text(Node *label, const char *format, ...) __attribute__((format(printf, 2, 3)));
+void progress_set_value(Node *bar, int value);		/* kept from its min to its max */
 void camera_make_current(Node *camera);
 void audio_play(Node *player);
 void audio_stop(Node *player);

@@ -338,7 +338,12 @@ class Compiler:
                 tables.append(f"static const AnimationDef {ident}_animations[] = {{ {', '.join(rows)} }};")
             data = ("SpriteDef", f"{texture}, {get('frame')}, {flag('flip_h')}, {flag('centered')}, {len(animations)}, "
                     f"{list(animations).index(autoplay) if autoplay else -1}, "
-                    f"{ident + '_animations' if animations else 'NULL'}")
+                    f"{ident + '_animations' if animations else 'NULL'}, {fixed(get('rotation'))}, {fixed(get('scale'))}")
+            short, long = sorted((get("frame_w"), get("frame_h")))
+            most = nodes.SPRITE_LONGEST / (long + short // 2)
+            if get("scale") > max(1, most):
+                self.warnings.append(f"{where}: a scale of {get('scale')} is too large for the VDP1 with frames of "
+                                     f"{get('frame_w')}x{get('frame_h')}: it is drawn at {max(1, most):.2f}")
         elif kind == "TileMap":
             index = self.tile_map(node, where)
             map_nodes.append(index)
@@ -362,6 +367,15 @@ class Compiler:
             data = ("LabelDef", f"{c_string(get('text'))}, {c_color(get('color'))}")
         elif kind == "ColorRect":
             data = ("RectDef", f"{get('width')}, {get('height')}, {c_color(get('color'))}")
+        elif kind == "CanvasLayer":
+            data = ("CanvasDef", str(get("layer")))
+        elif kind == "ProgressBar":
+            if get("min_value") >= get("max_value"):
+                raise ProjectError(f"{where}: its min_value is {get('min_value')}, and has to be less than its max_value, "
+                                   f"{get('max_value')}")
+            data = ("BarDef", ", ".join(str(get(k)) for k in ("min_value", "max_value", "value", "width", "height"))
+                    + f", FILL_{get('fill_mode').upper()}, {get('border')}, "
+                    + ", ".join(c_color(get(k)) for k in ("color", "background", "border_color")))
         elif kind in ("CharacterBody2D", "StaticBody2D", "Area2D"):
             data = ("ShapeDef", ", ".join(str(get(k)) for k in
                     ("shape_x", "shape_y", "shape_w", "shape_h", "layer", "mask")))

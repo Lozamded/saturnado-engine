@@ -4,21 +4,33 @@
     "type": "Node2D",
     "children": [
       {
-        "name": "Hello",
-        "type": "Label",
+        "name": "Turtlo",
+        "type": "Sprite2D",
         "props": {
-          "x": 129,
-          "y": 23,
-          "text": "Turtlo"
-        },
-        "children": []
+          "x": 26,
+          "y": 163,
+          "texture": "assets/sprites/turtlo.png",
+          "frame_w": 72,
+          "frame_h": 56
+        }
+      },
+      {
+        "name": "Logo",
+        "type": "Sprite2D",
+        "props": {
+          "x": 160,
+          "y": 92,
+          "texture": "assets/sprites/logo.png",
+          "frame_w": 248,
+          "frame_h": 72
+        }
       },
       {
         "name": "press_start",
         "type": "Label",
         "props": {
           "y": 164,
-          "x": 109,
+          "x": 116,
           "text": "Press Start"
         },
         "script": "scripts/press_start.c",
@@ -77,6 +89,33 @@
           "autoscroll_x": -0.05
         },
         "children": []
+      },
+      {
+        "name": "TileMap",
+        "type": "TileMap",
+        "props": {
+          "tileset": "assets/tiles/tileset.png",
+          "cells": [
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [-1,-1,-1],
+  [64,65,66],
+  [122,123,124],
+  [180,181,182],
+  [238,239,240],
+  [296,297,298]
+],
+          "y": 1,
+          "x": -1
+        }
       }
     ]
   },

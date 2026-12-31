@@ -17,3 +17,10 @@ By **Luis Zuno ([@ansimuz](https://ansimuz.itch.io/))**. Thank you!
 | `assets/backgrounds/back_seasky.png` | [Sunny Land 2D Pixel Art Pack](https://opengameart.org/content/sunny-land-2d-pixel-art-pack) (`back.png`) | CC0. Changed for this game |
 | `assets/backgrounds/middle.png` | [Magical Road Pixel Art Environment](https://opengameart.org/content/magical-road-pixel-art-environment) | CC0. Not changed |
 | `assets/backgrounds/middle2.png` | [Sunny Land 2D Pixel Art Pack](https://opengameart.org/content/sunny-land-2d-pixel-art-pack) (`middle.png`) | CC0. Not changed |
+
+# Music and SFX
+
+[packsmithy](https://opengameart.org/content/packsmithy-sfx-sampler-30-synthesised-sound-effects-ui-retro-horror-sci-fi-glitch)
+[Reemax](https://opengameart.org/content/rpg-sound-package)
+[Tinysized SFX Library](https://opengameart.org/content/fantasy-sound-effects-tinysized-sfx)(http://www.vehiclemusic.eu)
+[flush](https://opengameart.org/content/16bit-success-sound)

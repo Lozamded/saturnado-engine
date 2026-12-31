@@ -3,7 +3,7 @@
 /*
  * Flies to and fro up high. When Turtlo comes into its Sight it stops and flaps fast, as a warning; then it swoops down in
  * a curve to where he was, and up again on the other side. Touching it hurts.
- * The pitchfork sends it back up, and the last of its hits knocks it down.
+ * The mace sends it back up, and the last of its hits knocks it down.
  */
 enum { FLY, WARN, SWOOP, HURT };
 
@@ -186,14 +186,15 @@ _process(Node *self)
 	}
 }
 
-/* Turtlo's pitchfork: other is Turtlo. */
+/* Turtlo's mace: other is Turtlo. */
 void
 eagle_on_hit(Node *self, Node *other)
 {
-	/* The pitchfork touches it for several frames: they are one hit. */
+	/* The mace touches it for several frames: they are one hit. */
 	if (me->dizzy > 0 || me->state == HURT) {
 		return;
 	}
+	turtlo_landed_hit(other);
 	if (--me->health > 0) {
 		me->state = HURT;
 		me->left = me->hurt_frames;

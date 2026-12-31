@@ -1,0 +1,52 @@
+{
+  "root": {
+    "name": "GameOver",
+    "type": "Node2D",
+    "script": "scripts/game_over.c",
+    "children": [
+      {
+        "name": "Text",
+        "type": "Sprite2D",
+        "props": {
+          "x": 160,
+          "y": 84,
+          "texture": "assets/sprites/game_over.png",
+          "frame_w": 176,
+          "frame_h": 128
+        }
+      },
+      {
+        "name": "Turtlo",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "x": 160,
+          "y": 172,
+          "texture": "assets/sprites/turtlo.png",
+          "frame_w": 72,
+          "frame_h": 56,
+          "autoplay": "hide",
+          "animations": {
+            "hide": {
+              "frames": [
+                0,
+                0,
+                0,
+                0,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22
+              ],
+              "ticks": 8,
+              "loop": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  "connections": []
+}

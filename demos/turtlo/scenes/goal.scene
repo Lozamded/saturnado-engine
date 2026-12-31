@@ -1,0 +1,44 @@
+{
+  "root": {
+    "name": "Goal",
+    "type": "Area2D",
+    "script": "scripts/goal.c",
+    "props": {
+      "shape_x": -6,
+      "shape_y": -64,
+      "shape_w": 12,
+      "shape_h": 64
+    },
+    "children": [
+      {
+        "name": "Flag",
+        "type": "AnimatedSprite2D",
+        "props": {
+          "x": -6,
+          "y": -64,
+          "centered": false,
+          "texture": "assets/sprites/flag.png",
+          "frame_w": 48,
+          "frame_h": 64,
+          "autoplay": "wave",
+          "animations": {
+            "wave": {
+              "first": 0,
+              "count": 4,
+              "ticks": 8,
+              "loop": true
+            }
+          }
+        }
+      }
+    ]
+  },
+  "connections": [
+    {
+      "from": ".",
+      "signal": "body_entered",
+      "to": ".",
+      "method": "goal_on_body_entered"
+    }
+  ]
+}

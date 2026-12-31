@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QProcess, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPen, QPixmap, \
+    QTransform
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox,
     QFileDialog, QFormLayout,
@@ -96,9 +97,9 @@ class Viewport(QWidget):
         is_map = lambda node: node["type"] == "TileMap" or (node["type"] == "Parallax2D" and nodes.value(node, "texture"))
         front = lambda node: node["type"] == "TileMap" and nodes.value(node, "front")
         maps = [i for i in items if is_map(i[0])]
-        rest = sorted((i for i in items if not is_map(i[0])), key=lambda i: nodes.value(i[0], "z_index"))
+        rest = sorted((i for i in items if not is_map(i[0])), key=lambda i: (i[5], nodes.value(i[0], "z_index")))
         for item in [m for m in maps if not front(m[0])] + rest + [m for m in maps if front(m[0])]:
-            self.draw(painter, *item)
+            self.draw(painter, *item[:5])
         pen = QPen(QColor("#ffffff"), 0, Qt.DashLine)
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
@@ -194,18 +195,20 @@ class Viewport(QWidget):
         painter.drawRect(QRectF(left * size, top * size, (right - left + 1) * size, (bottom - top + 1) * size))
         painter.restore()
 
-    def collect(self, document, node, where, x, y, items, own):
+    def collect(self, document, node, where, x, y, items, own, layer=0):
+        """items: (node, where, x, y, own, its CanvasLayer's layer)"""
         full = document.resolved(node)
         if not nodes.value(full, "visible"):
             return
         x += float(nodes.value(full, "x"))
         y += float(nodes.value(full, "y"))
-        items.append((full, where, x, y, own))
+        layer = nodes.value(full, "layer") if full["type"] == "CanvasLayer" else layer
+        items.append((full, where, x, y, own, layer))
         inner = len(full.get("children", [])) - len(node.get("children", []))
         for i, child in enumerate(full.get("children", [])):
             # What is inside an instance is picked as the instance.
             mine = own and i >= inner
-            self.collect(document, child, where + (i - inner,) if mine else where, x, y, items, mine)
+            self.collect(document, child, where + (i - inner,) if mine else where, x, y, items, mine, layer)
 
     def draw(self, painter, node, where, x, y, own):
         kind = node["type"]
@@ -226,7 +229,16 @@ class Viewport(QWidget):
                 part = picture.copy(frame % columns * w, frame // columns * h, w, h)
                 if get("flip_h"):
                     part = QPixmap.fromImage(part.toImage().flipped(Qt.Horizontal))
-                painter.drawPixmap(left, top, part)
+                turn, scale = float(get("rotation")), float(get("scale"))
+                if turn or scale != 1:          # about the node
+                    placed = QTransform().translate(x, y).rotate(turn).scale(scale, scale).translate(-x, -y)
+                    box = placed.mapRect(box)
+                    painter.save()
+                    painter.setTransform(placed, True)
+                    painter.drawPixmap(left, top, part)
+                    painter.restore()
+                else:
+                    painter.drawPixmap(left, top, part)
         elif kind == "TileMap":
             size, cells, picture = get("tile_size"), get("cells"), self.pixmap(get("tileset"))
             columns = max(1, picture.width() // size)
@@ -264,6 +276,10 @@ class Viewport(QWidget):
         elif kind == "ColorRect":
             box = QRectF(x, y, get("width"), get("height"))
             painter.fillRect(box, qcolor(get("color")))
+        elif kind == "ProgressBar":
+            box = QRectF(x, y, get("width"), get("height"))
+            for left, top, width, height, color in nodes.bar_parts(node):
+                painter.fillRect(QRectF(x + left, y + top, width, height), qcolor(color))
         elif kind in SHAPES:
             box = QRectF(x + get("shape_x"), y + get("shape_y"), get("shape_w"), get("shape_h"))
             tint = QColor(SHAPES[kind])
