@@ -127,8 +127,8 @@ saltar, Start para empezar.
 
 ## Crear tu propio juego
 
-En el gestor de proyectos, **New project...** crea un proyecto vacío y lo abre en el editor. Allí, **F7** compila el
-disco y **F5** lo compila y lo ejecuta. El menú **Project** del editor crea proyectos nuevos y cambia de uno a otro.
+En el gestor de proyectos, **New project...** crea un proyecto vacío y lo abre en el editor. Allí, **Build** (F7) compila el
+disco y **Run** (F5) lo compila y lo ejecuta, los dos arriba a la derecha. El menú **Project** del editor crea proyectos nuevos y cambia de uno a otro.
 "Remove from list" (quitar de la lista) nunca borra los archivos de un proyecto.
 
 Lo mismo desde la línea de comandos:
@@ -152,7 +152,7 @@ python3 -m unittest discover -s tests       # las pruebas del propio motor
 
 ## Ajustes del proyecto
 
-**Project settings**, en la barra de arriba, tiene el título del juego, la escena con la que empieza, el color de fondo y las
+**Project > Project settings...** tiene el título del juego, la escena con la que empieza, el color de fondo y las
 **acciones de entrada**: añade una, ponle nombre y marca sus botones. En un script, `jump` es `ACTION_JUMP`. Si renombras o quitas
 una acción, los scripts que aún la usan salen en el panel Output. **Save** guarda `project.saturnadot` al momento; Ctrl+Z no lo deshace.
 

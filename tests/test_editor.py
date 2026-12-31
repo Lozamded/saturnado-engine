@@ -15,6 +15,7 @@ from PIL import Image  # noqa: E402
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import (  # noqa: E402
     QColor, QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QWheelEvent)
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
 from saturnadot_tools import fit, nodes  # noqa: E402
 from saturnadot_tools.build import build  # noqa: E402
@@ -815,6 +816,40 @@ class Editor(unittest.TestCase):
         shot = window.viewport.grab().toImage()
         dot = lambda x, y: shot.pixelColor(self.at(x, y)).getRgb()[:3]
         self.assertEqual((dot(20, 20), dot(80, 20), dot(80, 60)), ((255, 0, 0), (0, 0, 255), (255, 255, 255)))
+
+    def test_the_menus_have_everything_and_the_tile_tools_come_with_a_map(self):
+        window = self.window
+        menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
+        self.assertEqual(list(menus), ["Scene", "Edit", "Project", "Build", "View"])
+        keys = [a.shortcut().toString() for m in menus.values() for a in m.actions() if not a.shortcut().isEmpty()]
+        self.assertEqual(sorted(keys), sorted(["Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+C", "Ctrl+V", "Ctrl+D", "F2", "Del",
+                                               "Ctrl+Up", "Ctrl+Down", "F5", "F7"]))
+        window.project_menu_fill()
+        self.assertIn("Project settings...", [a.text() for a in window.project_menu.actions()])
+        self.assertEqual({a.text() for a in menus["View"].actions()}, {"Files", "Scene tree", "Node", "Output", "Sprite frames"})
+        window.instance_menu_fill()
+        self.assertEqual([a.text() for a in window.instance_menu.actions()],
+                         [p for p in window.project.scene_paths() if p != window.document.path])
+        # Their buttons come and go, and the view stays where it is; their keys work without them.
+        window.select(())
+        top = window.viewport.mapTo(window, QPoint(0, 0))
+        self.assertFalse(window.tile_bar.isVisible())
+        window.activateWindow()
+        QTest.keyClick(window, Qt.Key_T)
+        self.app.processEvents()
+        self.assertEqual(window.tool(), "paint")
+        self.assertTrue(window.tile_bar.isVisible())
+        window.tool_off()
+        self.assertFalse(window.tile_bar.isVisible())
+        window.select(next((i,) for i, c in enumerate(window.document.scene["root"]["children"]) if c.get("type") == "TileMap"))
+        self.assertTrue(window.tile_bar.isVisible())
+        self.assertEqual(window.viewport.mapTo(window, QPoint(0, 0)), top)
+        window.select(())
+        self.assertFalse(window.tile_bar.isVisible())
+        # Run is in sight, at the right end of the menus.
+        self.assertTrue(window.run_bar.isVisible())
+        self.assertGreater(window.run_bar.mapTo(window, QPoint(0, 0)).x(), window.width() // 2)
+        self.assertLessEqual(window.run_bar.geometry().bottom(), window.menuBar().height())
 
     def test_the_view_turns_and_scales_a_sprite(self):
         window = self.window

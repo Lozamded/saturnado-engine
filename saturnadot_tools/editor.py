@@ -692,6 +692,31 @@ class ResizeMap(QDialog):
         self.note.setText(text)
 
 
+def row(*parts):
+    """Widgets side by side; None pushes the next ones to the right."""
+    made = QWidget()
+    layout = QHBoxLayout(made)
+    layout.setContentsMargins(4, 2, 4, 2)
+    layout.setSpacing(2)
+    for part in parts:
+        if part is None:
+            layout.addStretch(1)
+        else:
+            layout.addWidget(part)
+    return made
+
+
+def column(bar, widget):
+    """A widget with its bar over it."""
+    made = QWidget()
+    layout = QVBoxLayout(made)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addWidget(bar)
+    layout.addWidget(widget, 1)
+    return made
+
+
 class Window(QMainWindow):
     def __init__(self, folder, session=None):
         """session: what opens other projects, manager.py's; None where there is only this window."""
@@ -709,7 +734,6 @@ class Window(QMainWindow):
         self.resize(1360, 820)
 
         self.viewport = Viewport(self)
-        self.setCentralWidget(self.viewport)
         self.viewport.selected.connect(self.select)
         self.viewport.moved.connect(self.moved)
         self.viewport.painted.connect(self.painted)
@@ -739,7 +763,7 @@ class Window(QMainWindow):
         self.tree.itemChanged.connect(self.tree_renamed)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
-        self.dock("Scene tree", self.tree, Qt.LeftDockWidgetArea)
+        tree_dock = self.dock("Scene tree", self.tree, Qt.LeftDockWidgetArea)
 
         self.inspector = QScrollArea()
         self.inspector.setWidgetResizable(True)
@@ -758,6 +782,8 @@ class Window(QMainWindow):
         self.output.raise_()
         self.resizeDocks([self.output], [270], Qt.Vertical)
         self.actions_make()
+        tree_dock.setWidget(column(self.tree_bar, self.tree))
+        self.setCentralWidget(column(self.view_bar, self.viewport))
         self.files_fill()
         main, scenes = self.project.settings.get("main_scene"), self.project.scene_paths()
         if not scenes:
@@ -772,39 +798,80 @@ class Window(QMainWindow):
         return dock
 
     def actions_make(self):
-        bar = self.addToolBar("Main")
-        bar.setMovable(False)
+        """The menus, and what is done most beside what it changes: over the tree, over the view, and Run on the right."""
+        bar = self.menuBar()
+        bar.setNativeMenuBar(False)         # a desktop's own menu bar has no place for Run
 
-        def action(text, slot, key=None, tip=None):
+        def action(menu, text, slot, key=None, tip=None):
             made = QAction(text, self)
             if key:
                 made.setShortcut(QKeySequence(key))
             made.triggered.connect(lambda _=False: self.guard(slot))
             made.setToolTip(f"{tip or text}{f' ({made.shortcut().toString()})' if key else ''}")
-            bar.addAction(made)
+            menu.addAction(made)
             return made
 
-        if self.session:
-            button = QToolButton(text="Project", popupMode=QToolButton.InstantPopup)
-            self.project_menu = QMenu(self)
-            self.project_menu.aboutToShow.connect(self.project_menu_fill)
-            button.setMenu(self.project_menu)
-            bar.addWidget(button)
-        action("Project settings", self.settings_open, None, "The game's title, main scene, background and input actions")
-        bar.addSeparator()
-        add = QToolButton(text="+ Node", popupMode=QToolButton.InstantPopup)
-        self.add_menu = QMenu(self)
+        def button(text, made=None, menu=None, tip=""):
+            """For an action, or that opens a menu."""
+            shown = QToolButton(autoRaise=True, focusPolicy=Qt.NoFocus)
+            if made:
+                shown.setDefaultAction(made)
+            else:
+                shown.setMenu(menu)
+                shown.setPopupMode(QToolButton.InstantPopup)
+                shown.setToolTip(tip)
+            shown.setText(text)
+            return shown
+
+        def menu(title):
+            made = bar.addMenu(title)
+            made.setToolTipsVisible(True)
+            return made
+
+        scene = menu("&Scene")
+        action(scene, "New scene...", self.scene_new)
+        action(scene, "Save", self.save, "Ctrl+S", "The scene")
+
+        edit = menu("&Edit")
+        action(edit, "Undo", lambda: self.edit(self.document.undo), "Ctrl+Z")
+        action(edit, "Redo", lambda: self.edit(self.document.redo), "Ctrl+Shift+Z")
+        edit.addSeparator()
+        action(edit, "Copy", self.copy_start, "Ctrl+C", "The node chosen and all under it, to paste here or in another scene")
+        action(edit, "Paste", self.paste, "Ctrl+V", "Beside the node chosen, or in the scene's first node if it is that one")
+        action(edit, "Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
+        action(edit, "Rename", self.rename_start, "F2",
+               "Another name for the node chosen, or for the file if its list was clicked last")
+        action(edit, "Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
+        edit.addSeparator()
+        up = action(edit, "Move up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up",
+                    "Before its sibling: drawn under it")
+        down = action(edit, "Move down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down",
+                      "After its sibling: drawn over it")
+
+        self.project_menu = menu("&Project")
+        self.project_menu.aboutToShow.connect(self.project_menu_fill)
+
+        disc = menu("&Build")
+        run = action(disc, "Run", lambda: self.launch("run"), "F5", "Builds the disc and plays it in the emulator")
+        build = action(disc, "Build", lambda: self.launch("build"), "F7", "Builds the Saturn disc")
+        disc.addSeparator()
+        action(disc, "Open disc folder", self.disc_open, None, "The .cue and .iso, to copy to a SAROO or open in an emulator")
+
+        view = menu("&View")
+        for dock in self.findChildren(QDockWidget):
+            view.addAction(dock.toggleViewAction())
+
+        self.run_bar = row(button("\u25b6 Run", run), button("Build", build))
+        bar.setCornerWidget(self.run_bar)
+        self.run_bar.show()
+
+        self.add_menu, self.instance_menu = QMenu(self), QMenu(self)
         self.add_menu.aboutToShow.connect(self.add_menu_fill)
-        add.setMenu(self.add_menu)
-        bar.addWidget(add)
-        action("Delete", self.delete_start, "Del", "The node chosen, or the file if the Assets list was clicked last")
-        action("Duplicate", self.duplicate_start, "Ctrl+D", "The node chosen, or the file if the Assets list was clicked last")
-        action("Copy", self.copy_start, "Ctrl+C", "The node chosen and all under it, to paste here or in another scene")
-        action("Paste", self.paste, "Ctrl+V", "Beside the node chosen, or in the scene's first node if it is that one")
-        action("Rename", self.rename_start, "F2", "Another name for the node chosen, or for the file if its list was clicked last")
-        action("Up", lambda: self.edit(lambda: self.document.move(-1)), "Ctrl+Up", "Before its sibling: drawn under it")
-        action("Down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down", "After its sibling: drawn over it")
-        bar.addSeparator()
+        self.instance_menu.aboutToShow.connect(self.instance_menu_fill)
+        self.tree_bar = row(button("+ Node", menu=self.add_menu, tip="A new node under the one chosen"),
+                            button("+ Scene", menu=self.instance_menu, tip="Another scene of the project, under the node chosen"),
+                            None, button("\u25b2", up), button("\u25bc", down))
+
         self.tools = {}
         group = self.tool_group = QActionGroup(self)
         group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
@@ -818,16 +885,17 @@ class Window(QMainWindow):
             made.setToolTip(f"Tiles: {tip} ({key})" + ("" if name == "pick" else ". Ctrl+click or Ctrl+drag picks tiles"))
             made.toggled.connect(self.tool_toggled)
             group.addAction(made)
-            bar.addAction(made)
             self.tools[name] = made
-        bar.addSeparator()
-        action("Undo", lambda: self.edit(self.document.undo), "Ctrl+Z")
-        action("Redo", lambda: self.edit(self.document.redo), "Ctrl+Shift+Z")
-        action("Save", self.save, "Ctrl+S")
-        bar.addSeparator()
-        action("Build", lambda: self.launch("build"), "F7", "Builds the Saturn disc")
-        action("Run", lambda: self.launch("run"), "F5", "Builds the disc and plays it in the emulator")
-        action("Open disc folder", self.disc_open, None, "The .cue and .iso, to copy to a SAROO or open in an emulator")
+        self.addActions(list(self.tools.values()))      # their keys work though their buttons are hidden
+        self.scene_label = QLabel()
+        self.tile_bar = row(QLabel("Tiles:"), *(button(made.text(), made) for made in self.tools.values()))
+        self.view_bar = row(self.scene_label, None, self.tile_bar)
+        self.view_bar.setMinimumHeight(self.view_bar.sizeHint().height())      # the view stays put as they come and go
+
+    def tile_bar_show(self):
+        """The tile tools, for as long as there is a TileMap to use them on."""
+        self.tile_bar.setVisible(self.tool() is not None or
+                                 self.document.resolved(self.document.node())["type"] == "TileMap")
 
     # The tile tools
 
@@ -840,6 +908,8 @@ class Window(QMainWindow):
             action.setChecked(False)
 
     def tool_toggled(self, on):
+        if self.document is not None:
+            self.tile_bar_show()
         for view in self.views():
             view.drag = None
             view.update()
@@ -974,6 +1044,13 @@ class Window(QMainWindow):
     def project_menu_fill(self):
         menu, session = self.project_menu, self.session
         menu.clear()
+        menu.addAction("Project settings...", lambda: self.guard(self.settings_open)).setToolTip(
+            "The game's title, main scene, background and input actions")
+        menu.addAction("Open this project's folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.project.folder))))
+        if not session:
+            return
+        menu.addSeparator()
         menu.addAction("New project...", lambda: session.new(self))
         menu.addAction("Open project...", lambda: session.browse(self))
         others = [f for f in session.projects.folders if f != self.project.folder and project_title(f)]
@@ -983,10 +1060,7 @@ class Window(QMainWindow):
             action = menu.addAction(project_title(folder).replace("&", "&&"),
                                     lambda f=folder: session.guard(lambda: session.open(f), self))
             action.setToolTip(str(folder))
-        menu.setToolTipsVisible(True)
         menu.addSeparator()
-        menu.addAction("Open this project's folder", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self.project.folder))))
         menu.addAction("Project manager", lambda: session.guard(session.manage, self))
 
     def settings_open(self):
@@ -1137,6 +1211,7 @@ class Window(QMainWindow):
             self.tile_editor.show_node()
 
     def update_title(self):
+        self.scene_label.setText(f"{self.document.path}{' *' if self.document.dirty else ''}")
         self.setWindowTitle(f"{'*' if self.document.dirty else ''}{self.document.path} - "
                             f"{self.project.settings.get('title', self.project.name)} - Saturnadot")
 
@@ -1322,10 +1397,12 @@ class Window(QMainWindow):
         for name in nodes.TYPES:
             self.add_menu.addAction(name, lambda n=name: self.guard(
                 lambda: self.edit(lambda: self.document.add_type(n))))
-        self.add_menu.addSeparator()
+
+    def instance_menu_fill(self):
+        self.instance_menu.clear()
         for path in self.project.scene_paths():
             if path != self.document.path:
-                self.add_menu.addAction(path, lambda p=path: self.guard(
+                self.instance_menu.addAction(path, lambda p=path: self.guard(
                     lambda: self.edit(lambda: self.document.add_instance(p))))
 
     # The inspector
@@ -1347,6 +1424,7 @@ class Window(QMainWindow):
             self.update_title()
 
     def inspector_fill(self):
+        self.tile_bar_show()
         self.filling = True
         self.fields = {}
         node = self.document.resolved(self.document.node())

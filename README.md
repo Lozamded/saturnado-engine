@@ -126,8 +126,8 @@ Start to begin.
 
 ## Make your own game
 
-In the project manager, **New project...** makes an empty project and opens it in the editor. There, **F7** builds the disc
-and **F5** builds and plays it. The editor's **Project** menu makes new projects and changes to another one.
+In the project manager, **New project...** makes an empty project and opens it in the editor. There, **Build** (F7) builds the disc
+and **Run** (F5) builds and plays it, both at the top right. The editor's **Project** menu makes new projects and changes to another one.
 "Remove from list" never deletes a project's files.
 
 The same from the command line:
@@ -151,7 +151,7 @@ python3 -m unittest discover -s tests       # the engine's own tests
 
 ## Project settings
 
-**Project settings**, in the top bar, has the game's title, the scene it starts with, the background colour and the **input
+**Project > Project settings...** has the game's title, the scene it starts with, the background colour and the **input
 actions**: add one, give it a name and tick its buttons. In a script, `jump` is `ACTION_JUMP`. If you rename or remove an action, the
 scripts that still use it are listed in the Output panel. **Save** writes `project.saturnadot` at once; Ctrl+Z doesn't undo it.
 
