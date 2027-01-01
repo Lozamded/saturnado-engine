@@ -102,6 +102,36 @@ class Tree(QTreeWidget):
             QTimer.singleShot(0, self, lambda: self.panel.window_.guard(wanted[1]))
 
 
+class FileField(QPushButton):
+    """A node's picture or sound, in the inspector: a click looks for another, and one of the Assets list can be dropped on it."""
+    def __init__(self, text, assets, kind, give):
+        super().__init__(text)
+        self.assets, self.give = assets, give
+        self.suffixes = (".png",) if kind == "image" else (".wav", ".ogg")
+        self.setAcceptDrops(True)
+
+    def given(self, event):
+        """The file dragged, or None if it isn't of this kind."""
+        path = self.assets.current() if event.source() is self.assets.tree else None
+        return path if path and path.lower().endswith(self.suffixes) and not self.assets.is_folder(path) else None
+
+    def dragEnterEvent(self, event):
+        path = self.given(event)
+        event.setAccepted(path is not None)
+        if path:
+            self.assets.window_.statusBar().showMessage(f"Gives it {path}", 2000)
+
+    def dragMoveEvent(self, event):
+        event.setAccepted(self.given(event) is not None)
+
+    def dropEvent(self, event):
+        path = self.given(event)
+        event.setDropAction(Qt.IgnoreAction)    # a move would take the row out of the list
+        event.accept()
+        if path:                                # after the drag has ended: to convert it, a window opens
+            QTimer.singleShot(0, self, lambda: self.give(path))
+
+
 class Assets(QWidget):
     def __init__(self, window):
         super().__init__()
@@ -111,7 +141,8 @@ class Assets(QWidget):
         self.scenes = {}            # path: (stamp, the files it uses)
         self.closed = set()         # the folders closed by hand
         self.tree = Tree(self)
-        self.tree.setToolTip("Drop files here to copy them in. Drag one to a folder to move it. Right click for the rest.")
+        self.tree.setToolTip("Drop files here to copy them in. Drag one to a folder to move it, or to a node's sound or "
+                             "texture in the inspector, or to a node of the Scene tree, or a picture onto the scene. Right click for the rest.")
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(lambda point: self.menu(point).exec(self.tree.viewport().mapToGlobal(point)))
         self.tree.itemDoubleClicked.connect(lambda item: self.open(item.data(0, Qt.UserRole)))

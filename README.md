@@ -161,7 +161,8 @@ scripts that still use it are listed in the Output panel. **Save** writes `proje
 ## Choose the text editor
 
 **Edit > Editor settings...** has the program that opens the scripts: with **Open script** in the inspector, or from the **Scripts**
-tab. Choose one of the list, look for it with **Browse...**, or write its command, with options if it needs them: `code -r`. One that
+tab. To give a script to a node, drag it from that tab onto the node, in the **Scene
+tree**, or onto **script**, in the inspector. Choose one of the list, look for it with **Browse...**, or write its command, with options if it needs them: `code -r`. One that
 runs in a terminal needs the terminal too: `konsole -e vim`. It is for every project in this computer.
 
 ## Name the nodes
@@ -208,7 +209,8 @@ makes them into what the Saturn plays. Your files stay as they are. It needs FFm
 2. Set where it starts and ends, its fade out and its quality. **Listen** plays it as it will be.
 3. Look at its size: all the sounds of a scene share about 500 KB. That is 11 seconds at 22,050 Hz and 16 bits, or 45 at the
    smallest quality. A longer one starts as **Music**.
-4. Press **Import**, and choose it in an AudioPlayer's **sound**. **Play**, below it, plays it there.
+4. Press **Import**, and choose it in an AudioPlayer's **sound**, or drag it there from the **Assets** tab.
+   Dropped on a node of the **Scene tree**, an AudioPlayer takes it, and any other node gets a new AudioPlayer with it. **Play**, below it, plays it there.
 
 **Music** is a track of the disc, as in a CD: it can be long, in stereo, and takes none of the sound memory. An AudioPlayer plays it
 as any sound, with these differences:
@@ -233,6 +235,15 @@ The **Scenes**, **Scripts** and **Assets** tabs list the project's files. To ren
 **Rename...**, or click it and press **F2**. The scenes that use it follow the new name, and so do the main scene and each
 `scene_name` in the scripts. Rename them here and not in the file manager, which leaves the scenes with the old name. There is
 no undo for it: rename it back.
+
+## Drop files on the nodes
+
+Drag a picture or a sound from the **Assets** tab to a node of the **Scene tree**. If the node has one of its own, as a Sprite2D or an
+AudioPlayer, it takes it. Any other gets a new Sprite2D or AudioPlayer with it. A picture is shown whole if a sprite can be that
+large: if it has several frames, set **frame_w** and **frame_h**.
+
+Drop a picture on the scene itself, and a new Sprite2D is made there. **Ctrl** snaps it to 8 dots. It goes inside the node chosen, if
+that is a Node, a Node2D or a Parallax2D, or else in the scene's first node.
 
 ## Animate sprites
 
@@ -432,8 +443,8 @@ void _process(Node *self)       /* every frame */
 | `@export var n: int`, `b: bool` | `EXPORT(int, n, 3);`, `EXPORT(bool, b, true);` |
 | `@export var title = "HELLO"` | `EXPORT(String, title, "HELLO");` A text to read: `label_set_text($("Title"), "%s", me->title)` |
 | `@export var waves: Array[int] = [5, 8]` | `EXPORT(int, waves[3], {5, 8});` Of any type, with a fixed size, up to 64. What has no value is 0. `me->waves[i]` |
-| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` It is NULL if none is chosen, and once it is freed |
-| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Its path, chosen in the inspector from the project's scenes |
+| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Choose it in the inspector, or drag it there from the **Scene tree**. It is NULL if none is chosen, and once it is freed |
+| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Its path, chosen in the inspector from the project's scenes, or dragged there from the **Scenes** tab |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |
@@ -465,6 +476,8 @@ Velocities are in dots a frame, not a second.
 - 256 nodes alive, 4 TileMaps in a scene (a VDP2 plane each).
 - TileMaps are always under the sprites, or over all of them with `front`; `z_index` orders the rest.
 - A sprite's frame is a multiple of 8 wide. 15 colours or fewer is cheapest; 4 textures of 16-255 at once.
+- 1 MB of main memory for the program, every scene's pictures and the tile maps, and another for every scene's sounds.
+  The build says so when a game doesn't fit, and what is the largest.
 - 428 KB of sprites loaded at once. They load at first use and are freed at `change_scene`.
 - An Area2D tracks 8 things at once.
 

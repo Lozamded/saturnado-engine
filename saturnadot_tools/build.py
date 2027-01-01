@@ -21,7 +21,7 @@ JANUS_SOURCE = Path(os.environ.get("SATURNADOT_JANUS_SOURCE", ROOT.parent / "sat
 SATURN = """cmake_minimum_required(VERSION 3.21)
 project({name} LANGUAGES C CXX ASM)
 find_package(Janus 0.1 REQUIRED)
-saturn_add_disc({name} SOURCES {sources} LIBRARIES game2d IP_TITLE "{title}"{tracks})
+saturn_add_disc({name} SOURCES {sources} LIBRARIES game2d IP_TITLE "{title}"{tracks}{low})
 """
 HOST = """cmake_minimum_required(VERSION 3.21)
 project({name} LANGUAGES C)
@@ -103,6 +103,50 @@ def environment():
     return env
 
 
+MAIN_RAM_END = 0x06100000
+# What a game takes of main RAM as it runs, besides its scene's tile maps: libgame2d's 108 KB (game2d.h), and a little for
+# the scripts' and the particles' own.
+RUNNING_RAM = 116 * 1024
+
+
+class NoRoom(Exception):
+    """The linker's. sounds: what didn't fit is low work RAM's, where only the sounds are."""
+
+    def __init__(self, sounds):
+        super().__init__()
+        self.sounds = sounds
+
+
+def largest(sizes):
+    """ "340 KB: a 200, b 140": (bytes, name) pairs, the largest first."""
+    sizes = sorted(((size // 1024, name) for size, name in sizes), reverse=True)
+    return f"{sum(size for size, _ in sizes)} KB: " + ", ".join(f"{name} {size}" for size, name in sizes[:6])
+
+
+def sounds_no_room(project, compiler):
+    sizes = [((project.folder / path).stat().st_size, Path(path).name) for path in compiler.sounds]
+    return ("The game's sounds don't fit in the 1 MB the Saturn has for them. They take " + largest(sizes)
+            + ". Choose the largest in Assets, and with Import > Convert the sound chosen make it Music, which is played from "
+            "the disc and takes none (4 seconds or more, one at a time), cut it, or give it a smaller quality.")
+
+
+def main_no_room(compiler):
+    text = "The game doesn't fit in the Saturn's main memory, 1 MB for the program, its pictures and its tile maps."
+    if compiler.texture_info:
+        text += (" The pictures take " + largest([(t["bytes"], Path(t["path"]).name) for t in compiler.texture_info])
+                 + ". Fewer frames, smaller pictures or 16 colours instead of 256 make room.")
+    return text
+
+
+def room_check(compiler, linker_map):
+    """Linked isn't enough: a scene whose tile maps don't fit in what the program leaves stops the game as it loads."""
+    end = int(re.search(r"^\s*0x([0-9a-f]+)\s+___end = ", linker_map, re.M)[1], 16)
+    path, cells = max(compiler.map_cells.items(), key=lambda item: item[1])
+    short = RUNNING_RAM + 4 * cells - (MAIN_RAM_END - end)
+    if short > 0:
+        raise ProjectError(f"{main_no_room(compiler)} {path} needs {short // 1024 + 1} KB more to load.")
+
+
 def run(command, log):
     done = subprocess.run([str(c) for c in command], env=environment(), text=True, errors="replace",
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -110,6 +154,10 @@ def run(command, log):
     if done.returncode != 0:
         for line in lines:
             log(line)
+        if any("runs past high work RAM" in line for line in lines):
+            raise NoRoom(sounds=False)
+        if any("region `lwram' overflowed" in line for line in lines):
+            raise NoRoom(sounds=True)
         raise ProjectError(f"{Path(str(command[0])).name} failed")
     for line in lines:
         if "warning:" in line and "lto-wrapper" not in line:
@@ -134,9 +182,11 @@ def build(project, target, log=print):
     if target == "saturn" and compiler.music:
         tracks = " AUDIO_TRACKS " + " ".join(quote(track_write(project.folder / path, generated / f"track{track}_{Path(path).stem}.raw"))
                                              for path, track in compiler.music.items())
+    # The sounds go in low work RAM, the Saturn's other MB: slower, but they are only copied from it to the sound memory.
+    low = " LOW_WORK_RAM LOW_WORK_RAM_SECTIONS .rodata.snd[0-9]*" if target == "saturn" and compiler.sounds else ""
     text = (SATURN if target == "saturn" else HOST).format(
         name=name, title=disc_title(project), janus=JANUS_SOURCE.as_posix(),
-        sources=" ".join(map(quote, sources)), tracks=tracks)
+        sources=" ".join(map(quote, sources)), tracks=tracks, low=low)
     text += f"target_include_directories({name} PRIVATE {quote(RUNTIME)} {quote(generated)})\n"
     text += f"target_compile_options({name} PRIVATE -Wall -Wextra)\n"
     if compiler.music:
@@ -160,7 +210,12 @@ def build(project, target, log=print):
             configure += [f"--toolchain={JANUS / 'share/janus/cmake/sh2eb-elf.cmake'}",
                           f"-DJanus_DIR={JANUS / 'share/janus/cmake'}"]
         run([shutil.which("cmake", path=environment()["PATH"]) or "cmake", *configure[1:]], log)
-    run([shutil.which("cmake", path=environment()["PATH"]) or "cmake", "--build", output], log)
+    try:
+        run([shutil.which("cmake", path=environment()["PATH"]) or "cmake", "--build", output], log)
+    except NoRoom as what:
+        raise ProjectError(sounds_no_room(project, compiler) if what.sounds else main_no_room(compiler)) from None
+    if target == "saturn":
+        room_check(compiler, (output / f"{name}.map").read_text(errors="replace"))
     result = output / (f"{name}.cue" if target == "saturn" else name)
     if not result.exists():
         raise ProjectError(f"the build left no {result}")

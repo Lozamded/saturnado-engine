@@ -46,8 +46,18 @@
           "shape_h": 24,
           "layer": 0
         }
+      },
+      {
+        "name": "defeat",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/sfx/growl.wav"
+        }
       }
-    ]
+    ],
+    "exports": {
+      "defeated_sound": "defeat"
+    }
   },
   "connections": [
     {

@@ -8,6 +8,7 @@ SCRIPT(Bear)
 	EXPORT(bool, turn_at_edge, true);	/* where the floor ends; off, it falls */
 	EXPORT(int, range, 0);		/* frames it walks before it turns; 0: until something turns it */
 	EXPORT(int, scared_frames, 50);	/* how long it is seen once hit */
+	EXPORT(Node *, defeated_sound, NULL);	/* chosen in the inspector */
 	int way;
 	int walked;
 	int scared;			/* frames left, once hit */
@@ -98,5 +99,8 @@ bear_on_hit(Node *self, Node *other)
 	me->scared = me->scared_frames;
 	self->body.velocity_x = (self->x < other->x) ? -FX(1) : FX(1);
 	self->body.velocity_y = -FX(3);
+	if (me->defeated_sound != NULL) {
+		audio_play(me->defeated_sound);
+	}
 	sprite_play(me->sprite, "scared");
 }

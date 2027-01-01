@@ -3,6 +3,9 @@
     "name": "Goal",
     "type": "Area2D",
     "script": "scripts/goal.c",
+    "exports": {
+      "winsound": "Fanfare"
+    },
     "props": {
       "shape_x": -6,
       "shape_y": -64,
@@ -29,6 +32,13 @@
               "loop": true
             }
           }
+        }
+      },
+      {
+        "name": "Fanfare",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/music/win_music.ogg"
         }
       }
     ]

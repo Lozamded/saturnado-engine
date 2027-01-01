@@ -6,6 +6,7 @@ SIGNAL(reached);	/* Turtlo touched the flag; other is the goal */
 SCRIPT(Goal)
 {
 	EXPORT(int, frames, 300);	/* how long LEVEL CLEAR is seen: 60 a second */
+	EXPORT(Node *, winsound, NULL);	/* an AudioPlayer, chosen in the inspector; with none, it is silent */
 	bool done;
 };
 
@@ -25,5 +26,8 @@ goal_on_body_entered(Node *self, Node *other)
 	}
 	me->done = true;
 	emit(SIGNAL_REACHED);
+	if (me->winsound != NULL) {
+		audio_play(me->winsound);
+	}
 	after(self, me->frames, _leave);
 }

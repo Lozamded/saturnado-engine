@@ -105,14 +105,14 @@ class Demo(unittest.TestCase):
         self.assertEqual(sorted({life for life, _ in seen[1:-2]}), [1, 2, 3, 4])
         for before, after in zip(seen[1:-2], seen[2:-2]):
             self.assertIn(after, ((before[0], before[1] - 1), (before[0] - 1, 3)), seen)
-        # START leaves it, for the game again.
-        over = began[-1]
-        lines = build.simulate(program, over + 100, f"2 1 START\n5 1 RIGHT\n{over + 10} 1 X\n{over + 60} 1 START\n{over + 62} 1 X\n")
+        # START leaves it, for the game again, once its sound has played.
+        over, wait = began[-1], title_wait()
+        lines = build.simulate(program, over + 100 + wait, f"2 1 START\n5 1 RIGHT\n{over + 10} 1 X\n{over + 60} 1 START\n{over + 62} 1 X\n")
         frames = "\n".join(lines).split("endFrame")
         shown = [i + 1 for i, text in enumerate(frames) if "try Again" in text]
-        self.assertTrue(over + 50 < shown[-1] <= over + 61)
+        self.assertTrue(over + 50 + wait < shown[-1] <= over + 61 + wait)
         self.assertGreater(frames[over + 30].count("drawLine"), 40)         # it rains
-        self.assertEqual(frames[over + 80].count("drawLine"), 0)
+        self.assertEqual(frames[over + 80 + wait].count("drawLine"), 0)
 
     def test_turtlo_falls_off_the_level_and_only_his_mace_comes_up(self):
         folder = Path(tempfile.mkdtemp())
@@ -1091,6 +1091,53 @@ class Disc(unittest.TestCase):
         song("one", samples[:4000])
         with self.assertRaisesRegex(ProjectError, "assets/one.wav: a sound has to be mono, and music an OGG, or stereo"):
             build.build(Project(game), "host", quiet)
+
+    def test_sounds_too_large_for_their_memory_say_so(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", "Game")
+        scene = json.loads((folder / "game/scenes/main.scene").read_text())
+        for n in range(3):
+            with wave.open(str(folder / f"game/assets/long{n}.wav"), "wb") as sound:
+                sound.setparams((1, 2, 22050, 0, "NONE", ""))
+                sound.writeframes(bytes((i * (n + 3)) % 251 for i in range(420000)))
+            scene["root"]["children"].append({"name": f"Long{n}", "type": "AudioPlayer", "props": {"sound": f"assets/long{n}.wav"}})
+        (folder / "game/scenes/main.scene").write_text(json.dumps(scene))
+        with self.assertRaisesRegex(ProjectError, r"sounds don't fit .* take 1230 KB: long2.wav 410, .*make it Music"):
+            build.build(Project(folder / "game"), "saturn", quiet)
+
+    def _with_data(self, kilobytes):
+        """Builds a game whose script has that much data."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        new_project(folder / "game", "Game")
+        (folder / "game/scripts/large.c").write_text(
+            '#include "project.h"\n\nSCRIPT(Large) {\n\tint at;\n};\n\n'
+            f"static const int data[{kilobytes * 256}] = {{ 1, 2, 3 }};\n\n"
+            "void _process(Node *self)\n{\n\tme->at = (me->at + 7) % 100;\n\tself->x = FX(data[me->at]);\n}\n")
+        path = folder / "game/scenes/main.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["children"].append({"name": "Large", "type": "Node2D", "script": "scripts/large.c"})
+        path.write_text(json.dumps(scene))
+        return build.build(Project(folder / "game"), "saturn", quiet)
+
+    def test_a_program_too_large_for_the_memory_says_so(self):
+        with self.assertRaisesRegex(ProjectError, "doesn't fit in the Saturn's main memory"):
+            self._with_data(1000)
+
+    def test_a_program_that_leaves_no_room_to_run_says_so(self):
+        with self.assertRaisesRegex(ProjectError, r"main memory.* scenes/main.scene needs \d+ KB more to load"):
+            self._with_data(780)
+
+    def test_the_sounds_are_out_of_the_main_memory(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copytree(ROOT / "demos/turtlo", folder / "turtlo", ignore=shutil.ignore_patterns("build"))
+        build.build(Project(folder / "turtlo"), "saturn", quiet)
+        linked = (folder / "turtlo/build/work-files/saturn/build/turtlo.map").read_text(errors="replace")
+        sounds = re.findall(r"^ \.rodata\.snd\d+_\w+\s+0x([0-9a-f]+)\s+0x[1-9a-f]", linked, re.M)
+        self.assertGreater(len(sounds), 3)
+        self.assertTrue(all(0x200000 <= int(address, 16) < 0x300000 for address in sounds), sounds)
 
     def test_a_title_with_quotes_and_accents_builds(self):
         folder = Path(tempfile.mkdtemp())

@@ -1080,7 +1080,8 @@ class Editor(unittest.TestCase):
         self.window.scenes.setCurrentRow(self.window.project.scene_paths().index("scenes/coin.scene"))
         data = self.window.scenes.mimeData(self.window.scenes.selectedItems())
         drop = QDropEvent(QPointF(self.at(50, 60)), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
-        self.window.viewport.dropEvent(drop)
+        with mock.patch.object(QDropEvent, "source", lambda _: self.window.scenes, create=True):
+            self.window.viewport.dropEvent(drop)
         self.app.processEvents()
         self.assertEqual(self.window.document.node()["props"], {"x": 50, "y": 60})
 
@@ -1270,6 +1271,322 @@ class Editor(unittest.TestCase):
             by_tree()
             self.app.processEvents()
         self.assertEqual((asked.call_count, window.document.path), (1, "scenes/level.scene"))
+
+    def test_a_node_is_dragged_to_a_scripts_field(self):
+        script = self.folder / "scripts/player.c"
+        script.write_text(re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(Node *, one, NULL); EXPORT(Node *, to[2], {NULL});',
+                                 script.read_text()))
+        window, tree = self.window, self.window.tree
+        window.project.reload_scripts()
+        window.open("scenes/player.scene")
+        window.select(())
+        self.app.processEvents()
+        root = tree.topLevelItem(0)
+        sprite = next(root.child(i) for i in range(root.childCount()) if root.child(i).text(0) == "Sprite")
+        view, data = tree.viewport(), QMimeData()
+        seen = []
+
+        def drag(item, field, source=tree):
+            """Pressed, dragged over the field and dropped there: what the drop did."""
+            mouse(view, QEvent.MouseButtonPress, tree.visualItemRect(item).center())
+            self.assertEqual(window.document.selected, ())          # the inspector keeps its node
+
+            def over(_):
+                here = field.rect().center(), Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier
+                enter, drop = QDragEnterEvent(*here), QDropEvent(QPointF(here[0]), *here[1:])
+                with mock.patch.object(QDragEnterEvent, "source", lambda _: source, create=True), \
+                        mock.patch.object(QDropEvent, "source", lambda _: source, create=True):
+                    field.dragEnterEvent(enter)
+                    field.dropEvent(drop)
+                seen.append((enter.isAccepted(), drop.dropAction()))
+            with mock.patch.object(tree, "drag", over):
+                tree.startDrag(Qt.MoveAction)
+            self.assertEqual((window.document.selected, tree.currentItem()), ((), root))
+            return window.document.node().get("exports")
+        self.assertEqual(drag(sprite, window.fields["export.one"], None), None)     # from elsewhere
+        self.assertEqual(drag(sprite, window.fields["export.one"]), {"one": "Sprite"})
+        self.assertEqual(drag(root, window.fields["export.to[1]"]), {"one": "Sprite", "to[1]": "."})
+        self.assertEqual(seen, [(False, Qt.IgnoreAction)] + [(True, Qt.IgnoreAction)] * 2)
+        self.assertEqual(window.fields["export.one"].currentData(), "Sprite")
+        window.edit(window.document.undo)
+        self.assertEqual(window.document.node()["exports"], {"one": "Sprite"})
+        # A click still chooses, as the button is let go; and the keys, at once.
+        root = tree.topLevelItem(0)
+        at = tree.visualItemRect(root.child(0)).center()
+        mouse(view, QEvent.MouseButtonPress, at)
+        self.assertEqual(window.document.selected, ())
+        mouse(view, QEvent.MouseButtonRelease, at)
+        self.assertEqual(window.document.selected, (0,))
+        QTest.keyClick(tree, Qt.Key_Down)
+        self.assertEqual(window.document.selected, (1,))
+
+    def test_a_scene_is_dragged_to_a_scripts_field(self):
+        script = self.folder / "scripts/player.c"
+        script.write_text(re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(ScenePath, next, "scenes/title.scene"); EXPORT(Node *, one, NULL);',
+                                 script.read_text()))
+        window, data = self.window, QMimeData()
+        window.project.reload_scripts()
+        window.open("scenes/player.scene")
+        window.select(())
+        count = window.scenes.count()
+        window.scenes.setCurrentItem(window.scenes.findItems("scenes/coin.scene", Qt.MatchExactly)[0])
+
+        def drop(name, source):
+            field = window.fields[f"export.{name}"]
+            here = field.rect().center(), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier
+            enter, dropped = QDragEnterEvent(*here), QDropEvent(QPointF(here[0]), *here[1:])
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: source, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: source, create=True):
+                self.assertTrue(field.acceptDrops())
+                field.dragEnterEvent(enter)
+                field.dropEvent(dropped)
+            return enter.isAccepted(), window.document.node().get("exports")
+        self.assertEqual(drop("next", window.tree), (False, None))      # a node is no scene
+        self.assertEqual(drop("one", window.scenes), (False, None))     # nor a scene a node
+        self.assertEqual(drop("next", window.scenes), (True, {"next": "scenes/coin.scene"}))
+        self.assertEqual((window.fields["export.next"].currentText(), window.scenes.count()), ("scenes/coin.scene", count))
+
+    def test_an_asset_is_dragged_to_a_nodes_property(self):
+        window, assets, data = self.window, self.window.assets, QMimeData()
+        (self.folder / "assets/more").mkdir()
+        with wave.open(str(self.folder / "assets/high.wav"), "wb") as sound:       # one the Saturn can't play as it is
+            sound.setparams((2, 2, 48000, 0, "NONE", ""))
+            sound.writeframes(bytes(4 * 4800))
+        window.open("scenes/player.scene")
+        window.edit(lambda: window.document.add_type("AudioPlayer"))
+        assets.fill()
+        rows = len(assets.paths())
+
+        def drop(path, name="sound", source=assets.tree):
+            assets.select(path)
+            self.assertEqual(assets.current(), path)
+            field = window.fields[name]
+            here = field.rect().center(), Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier
+            enter, dropped = QDragEnterEvent(*here), QDropEvent(QPointF(here[0]), *here[1:])
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: source, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: source, create=True):
+                self.assertTrue(field.acceptDrops())
+                field.dragEnterEvent(enter)
+                field.dropEvent(dropped)
+            self.assertEqual(dropped.dropAction(), Qt.IgnoreAction)
+            for _ in range(3):
+                self.app.processEvents()
+            return enter.isAccepted(), window.document.node().get("props", {}).get(name)
+        self.assertEqual(drop("assets/coin.png"), (False, None))
+        self.assertEqual(drop("assets/more"), (False, None))
+        self.assertEqual(drop("assets/jump.wav", source=window.scenes), (False, None))
+        self.assertEqual(drop("assets/jump.wav"), (True, "assets/jump.wav"))
+        self.assertEqual(window.fields["sound"].text(), "assets/jump.wav")
+        self.assertTrue(window.fields["play"].isEnabled())
+        with mock.patch.object(assets, "add", return_value=["assets/low.wav"]) as convert:     # as if it was chosen
+            self.assertEqual(drop("assets/high.wav"), (True, "assets/low.wav"))
+        self.assertEqual(convert.call_count, 1)
+        window.edit(lambda: window.document.add_type("Sprite2D"))
+        self.assertEqual(drop("assets/jump.wav", "texture"), (False, None))
+        self.assertEqual(drop("assets/coin.png", "texture"), (True, "assets/coin.png"))
+        self.assertEqual(len(assets.paths()), rows)
+
+    def test_a_script_is_dragged_to_a_node(self):
+        window, data = self.window, QMimeData()
+        window.open("scenes/player.scene")
+        window.edit(lambda: window.document.add_type("Node2D"))
+        self.assertTrue(window.scripts.dragEnabled())
+        count = window.scripts.count()
+
+        def drop(source, path):
+            source.setCurrentItem(source.findItems(path, Qt.MatchExactly)[0])
+            field = window.fields["script"]
+            here = field.rect().center(), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier
+            enter, dropped = QDragEnterEvent(*here), QDropEvent(QPointF(here[0]), *here[1:])
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: source, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: source, create=True):
+                self.assertTrue(field.acceptDrops())
+                field.dragEnterEvent(enter)
+                field.dropEvent(dropped)
+            for _ in range(3):
+                self.app.processEvents()
+            return enter.isAccepted(), window.document.node().get("script")
+        self.assertEqual(drop(window.scenes, "scenes/coin.scene"), (False, None))
+        self.assertEqual(drop(window.scripts, "scripts/crab.c"), (True, "scripts/crab.c"))
+        self.assertEqual((window.fields["script"].currentText(), window.scripts.count()), ("scripts/crab.c", count))
+        window.fields["export.range"].setValue(50)
+        drop(window.scripts, "scripts/crab.c")          # the one it has: its values stay
+        self.assertEqual(window.document.node()["exports"], {"range": 50})
+        window.edit(window.document.undo)
+        window.edit(window.document.undo)
+        self.assertNotIn("script", window.document.node())
+
+    def test_a_script_is_dropped_on_a_node_of_the_tree(self):
+        window, tree, data = self.window, self.window.tree, QMimeData()
+        children = window.document.scene["root"]["children"]
+        instance = next(i for i, c in enumerate(children) if "instance" in c)
+        plain = next(i for i, c in enumerate(children) if "instance" not in c and "script" not in c)
+        name, count = children[plain]["name"], window.scripts.count()
+        window.scripts.setCurrentItem(window.scripts.findItems("scripts/crab.c", Qt.MatchExactly)[0])
+        window.select(())
+
+        def drop(number):
+            item = tree.topLevelItem(0).child(number)
+            tree.scrollToItem(item)
+            spot = tree.visualItemRect(item).center()
+            here = spot, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier
+            enter, over, dropped = QDragEnterEvent(*here), QDragMoveEvent(*here), QDropEvent(QPointF(spot), *here[1:])
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: window.scripts, create=True), \
+                    mock.patch.object(QDragMoveEvent, "source", lambda _: window.scripts, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: window.scripts, create=True):
+                tree.dragEnterEvent(enter)
+                tree.dragMoveEvent(over)
+                marked = tree.under
+                tree.dropEvent(dropped)
+            self.assertIs(marked, item if over.isAccepted() else None)
+            self.assertIsNone(tree.under)
+            for _ in range(3):
+                self.app.processEvents()
+            return over.isAccepted()
+        before = json.dumps(window.document.scene)
+        self.assertFalse(drop(instance))
+        self.assertEqual((json.dumps(window.document.scene), window.document.selected), (before, ()))
+        self.assertTrue(drop(plain))
+        node = window.document.node()
+        self.assertEqual((window.document.selected, node["name"], node["script"]), ((plain,), name, "scripts/crab.c"))
+        self.assertEqual((window.fields["script"].currentText(), window.scripts.count()), ("scripts/crab.c", count))
+        window.fields["export.range"].setValue(50)
+        window.select(())
+        self.assertTrue(drop(plain))                    # the one it has: its values stay
+        self.assertEqual(window.document.node()["exports"], {"range": 50})
+        window.edit(window.document.undo)
+        window.edit(window.document.undo)
+        self.assertEqual(json.dumps(window.document.scene), before)
+
+    def test_a_sound_is_dropped_on_a_node_of_the_tree(self):
+        window, tree, assets, data = self.window, self.window.tree, self.window.assets, QMimeData()
+        children = window.document.scene["root"]["children"]
+        number = {c["name"]: i for i, c in enumerate(children)}
+        with wave.open(str(self.folder / "assets/big_high.wav"), "wb") as sound:       # one the Saturn can't play as it is
+            sound.setparams((2, 2, 48000, 0, "NONE", ""))
+            sound.writeframes(bytes(4 * 4800))
+        assets.fill()
+        rows, before = len(assets.paths()) + 1, json.dumps(window.document.scene)
+
+        def drop(name, file):
+            assets.select(file)
+            item = tree.topLevelItem(0).child(number[name])
+            tree.scrollToItem(item)
+            spot = tree.visualItemRect(item).center()
+            here = spot, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier
+            enter, over, dropped = QDragEnterEvent(*here), QDragMoveEvent(*here), QDropEvent(QPointF(spot), *here[1:])
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: assets.tree, create=True), \
+                    mock.patch.object(QDragMoveEvent, "source", lambda _: assets.tree, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: assets.tree, create=True):
+                tree.dragEnterEvent(enter)
+                tree.dragMoveEvent(over)
+                tree.dropEvent(dropped)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertEqual((tree.under, dropped.dropAction()), (None, Qt.IgnoreAction))
+            return enter.isAccepted() and over.isAccepted()
+        (self.folder / "assets/more").mkdir()
+        assets.fill()
+        self.assertFalse(drop("Walls", "assets/more"))
+        self.assertEqual(json.dumps(window.document.scene), before)
+        # An AudioPlayer takes it.
+        self.assertTrue(drop("ClearSound", "assets/jump.wav"))
+        self.assertEqual(window.document.selected, (number["ClearSound"],))
+        self.assertEqual(window.document.node()["props"]["sound"], "assets/jump.wav")
+        self.assertEqual(window.fields["sound"].text(), "assets/jump.wav")
+        # The others, an instance too, have a new one in them.
+        for name in ("Walls", "Player"):
+            self.assertTrue(drop(name, "assets/jump.wav"))
+            made = window.document.node()
+            self.assertTrue(made["name"].startswith("JumpSound"))      # the player has one of that name already
+            self.assertEqual((made["type"], made["props"]), ("AudioPlayer", {"sound": "assets/jump.wav"}))
+            self.assertEqual(window.document.selected[:-1], (number[name],))
+        with mock.patch.object(assets, "add", return_value=[]) as convert:             # cancelled
+            drop("Walls", "assets/big_high.wav")
+            self.assertEqual(window.document.selected, (number["Walls"],))
+            convert.return_value = ["assets/big_high.wav"]
+            drop("Walls", "assets/big_high.wav")
+        self.assertEqual((convert.call_count, window.document.node()["name"]), (2, "BigHighSound"))
+        for _ in range(4):
+            window.edit(window.document.undo)
+        self.assertEqual(json.dumps(window.document.scene), before)
+        self.assertEqual(len(assets.paths()), rows)
+
+    def test_a_picture_is_given_to_a_node_of_the_tree(self):
+        window = self.window
+        for name, size in (("big-tree", (48, 40)), ("two", (32, 16)), ("odd", (30, 16))):
+            Image.new("RGBA", size, (248, 0, 0, 255)).save(self.folder / f"assets/{name}.png")
+        children = window.document.scene["root"]["children"]
+        number = {c["name"]: i for i, c in enumerate(children)}
+        before = json.dumps(window.document.scene)
+
+        def give(where, name):
+            window.tree.given.emit(where, f"assets/{name}.png")
+            return window.document.node().get("props", {})
+        walls = (number["Walls"],)
+        self.assertEqual(give(walls, "big-tree"), {"texture": "assets/big-tree.png", "frame_w": 48, "frame_h": 40, "frame": 0})
+        made = window.document.selected
+        self.assertEqual((made[:-1], window.document.node()["name"], window.document.node()["type"]), (walls, "BigTree", "Sprite2D"))
+        # A sprite keeps its frames if the picture has them whole, or else shows it all.
+        window.document.set_props({"frame_w": 16, "frame_h": 8})
+        give(made, "two")
+        self.assertEqual([nodes.value(window.document.node(), p) for p in ("texture", "frame_w", "frame_h")], ["assets/two.png", 16, 8])
+        window.document.set_prop("frame_h", 12)
+        give(made, "two")                               # the one it has: nothing changes
+        self.assertEqual(nodes.value(window.document.node(), "frame_h"), 12)
+        give(made, "big-tree")
+        self.assertEqual([nodes.value(window.document.node(), p) for p in ("frame_w", "frame_h")], [48, 40])
+        # One that no sprite can show whole is said.
+        give(walls, "odd")
+        self.assertIn("assets/odd.png is 30x16", window.log.toPlainText())
+        self.assertEqual(give((number["Ground"],), "two")["tileset"], "assets/two.png")
+        while json.dumps(window.document.scene) != before and window.document.dirty:
+            window.edit(window.document.undo)
+        self.assertEqual(json.dumps(window.document.scene), before)
+        give(walls, "two")
+        window.save()
+        build(window.project, "host", lambda _: None)
+
+    def test_a_picture_is_dropped_on_the_scene(self):
+        window, view, assets, data = self.window, self.window.viewport, self.window.assets, QMimeData()
+        Image.new("RGBA", (48, 40), (248, 0, 0, 255)).save(self.folder / "assets/big-tree.png")
+        (self.folder / "assets/more").mkdir()
+        assets.fill()
+        rows = len(assets.paths())
+
+        def drop(path, x, y, keys=Qt.NoModifier):
+            assets.select(path)
+            here = self.at(x, y), Qt.CopyAction, data, Qt.LeftButton, keys
+            enter, dropped = QDragEnterEvent(*here), QDropEvent(QPointF(here[0]), *here[1:])
+            enter.ignore()
+            with mock.patch.object(QDragEnterEvent, "source", lambda _: assets.tree, create=True), \
+                    mock.patch.object(QDropEvent, "source", lambda _: assets.tree, create=True):
+                view.dragEnterEvent(enter)
+                view.dropEvent(dropped)
+            for _ in range(3):
+                self.app.processEvents()
+            return enter.isAccepted()
+        window.select(())
+        before = json.dumps(window.document.scene)
+        for path in ("assets/jump.wav", "assets/more"):
+            self.assertFalse(drop(path, 50, 60))
+        self.assertEqual(json.dumps(window.document.scene), before)
+        self.assertTrue(drop("assets/big-tree.png", 50, 60))
+        node = window.document.node()
+        self.assertEqual((len(window.document.selected), node["name"], node["type"]), (1, "BigTree", "Sprite2D"))
+        self.assertEqual({k: node["props"][k] for k in ("texture", "frame_w", "frame_h")},
+                         {"texture": "assets/big-tree.png", "frame_w": 48, "frame_h": 40})
+        self.assertLessEqual(max(abs(node["props"]["x"] - 50), abs(node["props"]["y"] - 60)), 1)
+        # In the plain node chosen, its place taken off; Ctrl snaps.
+        walls = next(i for i, c in enumerate(window.document.scene["root"]["children"]) if c["name"] == "Walls")
+        window.select((walls,))
+        window.document.set_props({"x": 16, "y": 8})
+        self.assertTrue(drop("assets/big-tree.png", 50, 60, Qt.ControlModifier))
+        self.assertEqual(window.document.selected[:-1], (walls,))
+        self.assertEqual([window.document.node()["props"][k] for k in "xy"], [48 - 16, 64 - 8])
+        for _ in range(3):
+            window.edit(window.document.undo)
+        self.assertEqual((json.dumps(window.document.scene), len(assets.paths())), (before, rows))
 
     def test_a_rename_never_overwrites(self):
         before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}

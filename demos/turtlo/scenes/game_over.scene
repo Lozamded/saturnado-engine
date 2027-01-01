@@ -64,11 +64,19 @@
               "x": 48,
               "y": -37
             }
+          },
+          {
+            "name": "AudioPlayer",
+            "type": "AudioPlayer",
+            "props": {
+              "sound": "assets/sounds/sfx/tryagain.wav"
+            }
           }
         ],
         "script": "scripts/press_start.c",
         "exports": {
-          "next_scene": "scenes/main.scene"
+          "next_scene": "scenes/main.scene",
+          "sound": "pressstart_totryagain/AudioPlayer"
         }
       },
       {

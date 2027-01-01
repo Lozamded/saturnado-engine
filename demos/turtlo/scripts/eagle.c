@@ -18,6 +18,7 @@ SCRIPT(Eagle)
 	EXPORT(int, health, 3);		/* the hits it takes */
 	EXPORT(int, hurt_frames, 40);	/* how long a hit sends it up; nothing else hits it meanwhile */
 	EXPORT(int, dizzy_frames, 60);	/* how long it is seen once hit */
+	EXPORT(Node *, defeated_sound, NULL);	/* chosen in the inspector */
 	int state;
 	int left;			/* frames left of the warning, the swoop or the hit */
 	int rest;
@@ -135,6 +136,9 @@ _fall(Node *self)
 	}
 	move_and_slide(self);
 	if (me->dizzy < 20) {
+		if (me->defeated_sound != NULL) {
+			audio_play(me->defeated_sound);
+		}
 		me->sprite->visible = me->dizzy & 2;	/* blinks before it goes */
 	}
 	if (--me->dizzy == 0) {

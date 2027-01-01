@@ -28,3 +28,6 @@ By **Luis Zuno ([@ansimuz](https://ansimuz.itch.io/))**. Thank you!
 [Reemax](https://opengameart.org/content/rpg-sound-package)
 [Tinysized SFX Library](https://opengameart.org/content/fantasy-sound-effects-tinysized-sfx)(http://www.vehiclemusic.eu)
 [flush](https://opengameart.org/content/16bit-success-sound)
+[remaxim](https://opengameart.org/content/win-music-3)
+[pla1554alaska](https://opengameart.org/content/bald-eagle-screams)
+[bart](https://opengameart.org/content/6-monstrous-growls)

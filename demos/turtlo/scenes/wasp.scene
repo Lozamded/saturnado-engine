@@ -46,8 +46,18 @@
           "shape_h": 22,
           "layer": 0
         }
+      },
+      {
+        "name": "defeat",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/sfx/wasp.wav"
+        }
       }
-    ]
+    ],
+    "exports": {
+      "defeated_sound": "defeat"
+    }
   },
   "connections": [
     {

@@ -8,6 +8,7 @@ SCRIPT(Wasp)
 	EXPORT(int, range, 100);	/* frames it flies before it turns; 0: until something turns it */
 	EXPORT(fx, wave, 0.75);		/* how high its waves are: 0 flies straight, 1 is 16 dots up and down */
 	EXPORT(int, dizzy_frames, 60);	/* how long it is seen once hit */
+	EXPORT(Node *, defeated_sound, NULL);	/* chosen in the inspector */
 	int way;
 	int flown;
 	int dizzy;			/* frames left, once hit */
@@ -88,6 +89,11 @@ wasp_on_hit(Node *self, Node *other)
 	if (me->dizzy > 0) {
 		return;
 	}
+
+	if (me->defeated_sound != NULL) {
+		audio_play(me->defeated_sound);
+	}
+	
 	turtlo_landed_hit(other);
 	me->dizzy = me->dizzy_frames;
 	self->body.velocity_x = (self->x < other->x) ? -FX(1) : FX(1);

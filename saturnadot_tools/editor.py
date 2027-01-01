@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolBar, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import nodes
-from .assets import Assets
+from .assets import Assets, FileField
 from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
@@ -23,7 +23,7 @@ from .icons import icon
 from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scene_renamed
 from .project_settings import ProjectSettings, qcolor
-from .scene_tree import OPEN, SceneTree
+from .scene_tree import OPEN, DropField, NodeField, SceneTree
 from .sprite_frames import SpriteFrames
 from .sounds import FILTER as SOUND_FILES, Player, fits as sound_fits
 from .tiles import Palette, PaletteView, pattern, stamp
@@ -516,18 +516,29 @@ class Viewport(QWidget):
 
     # A scene dragged from the list
 
+    def file(self, event):
+        """The scene or the picture dragged, or None."""
+        window = self.window_
+        if event.source() is window.scenes and window.scenes.currentItem():
+            return window.scenes.currentItem().text()
+        path = window.assets.current() if event.source() is window.assets.tree else None
+        return path if path and path.lower().endswith(".png") and not window.assets.is_folder(path) else None
+
     def dragEnterEvent(self, event):
-        if event.source() is self.window_.scenes and self.window_.scenes.currentItem():
+        if self.file(event):
             event.setDropAction(Qt.CopyAction)
             event.accept()
 
     def dropEvent(self, event):
-        path, spot = self.window_.scenes.currentItem().text(), self.scene_pos(event.position())
+        path, spot = self.file(event), self.scene_pos(event.position())
         snap = 8 if event.modifiers() & Qt.ControlModifier else 1
         event.setDropAction(Qt.CopyAction)
         event.accept()
+        if path is None:
+            return
+        drop = self.window_.scene_drop if path.endswith(".scene") else self.window_.picture_drop
         # After the drag has ended: a message box inside it would hold the mouse.
-        QTimer.singleShot(0, lambda: self.window_.guard(lambda: self.window_.scene_drop(path, spot, snap)))
+        QTimer.singleShot(0, lambda: self.window_.guard(lambda: drop(path, spot, snap)))
 
     def wheelEvent(self, event):
         before = self.scene_pos(event.position())
@@ -721,6 +732,11 @@ def row(*parts):
     return made
 
 
+def camel(file):
+    """A node's name for a file: assets/big-tree.png is BigTree."""
+    return "".join(part[0].upper() + part[1:] for part in re.findall(r"[A-Za-z0-9]+", Path(file).stem))
+
+
 class FloatBox(QDoubleSpinBox):
     """A float's: with the decimals it has, and no zeros after them."""
     def __init__(self):
@@ -768,14 +784,17 @@ class Window(QMainWindow):
 
         self.scenes = QListWidget()
         self.scenes.setDragEnabled(True)
-        self.scenes.setToolTip("Double click: opens it. Drag it onto the scene to add it there; Ctrl snaps to 8 dots.")
+        self.scenes.setToolTip("Double click: opens it. Drag it onto the scene to add it there; Ctrl snaps to 8 dots. "
+                               "Or onto a script's ScenePath, in the inspector.")
         self.scenes.itemDoubleClicked.connect(lambda item: self.open(item.text()))
         self.scenes.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scenes.customContextMenuRequested.connect(self.scenes_menu)
         self.scripts = QListWidget()
         self.files = QTabWidget()
         self.files.addTab(self.scenes, "Scenes")
-        self.scripts.setToolTip("Double click: opens it in the text editor chosen in Edit > Editor settings")
+        self.scripts.setDragEnabled(True)
+        self.scripts.setToolTip("Double click: opens it in the text editor chosen in Edit > Editor settings. "
+                                "Drag it onto a node, in the Scene tree, or onto its script, in the inspector.")
         self.scripts.itemDoubleClicked.connect(lambda item: self.file_open(item.text()))
         self.scripts.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scripts.customContextMenuRequested.connect(self.scripts_menu)
@@ -787,11 +806,14 @@ class Window(QMainWindow):
         self.files.currentChanged.connect(self.files_fill)
         self.dock("Files", self.files, Qt.LeftDockWidgetArea)
 
-        self.tree = SceneTree()
+        self.tree = SceneTree(self.scripts, self.assets)
+        self.tree.given.connect(lambda where, file: self.guard(
+            lambda: (self.script_give if file.endswith(".c") else self.asset_give)(where, file)))
         self.tree.dropped.connect(lambda *place: self.guard(lambda: self.node_dropped(*place)))
         # Once the click has ended: another scene makes the tree again.
         self.tree.opened.connect(lambda where: QTimer.singleShot(0, lambda: self.instance_open(where)))
-        self.tree.currentItemChanged.connect(self.tree_selected)
+        self.tree.chosen.connect(self.tree_selected)
+        self.tree.dragged.connect(self.tree_row_show)
         self.tree.itemChanged.connect(self.tree_renamed)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
@@ -1063,12 +1085,20 @@ class Window(QMainWindow):
         self.update_title()
 
     def scene_drop(self, path, spot, snap=1):
+        self.drop_at(path, spot, snap, lambda place: self.document.add_instance(path, place))
+
+    def picture_drop(self, path, spot, snap=1):
+        """A new Sprite2D with it, its centre there."""
+        self.name_commit()
+        self.drop_at(path, spot, snap, lambda place: self.document.add(
+            {"name": camel(path), "type": "Sprite2D", "props": {**place, "texture": path, **self.frame_size(path)}}))
+
+    def drop_at(self, path, spot, snap, add):
         document = self.document
         before, document.selected = document.selected, document.place_for(path)
         x, y = document.position(document.selected)
         try:
-            document.add_instance(path, {"x": round(spot.x() / snap) * snap - int(x // 1),
-                                         "y": round(spot.y() / snap) * snap - int(y // 1)})
+            add({"x": round(spot.x() / snap) * snap - int(x // 1), "y": round(spot.y() / snap) * snap - int(y // 1)})
         except ProjectError:
             document.selected = before
             raise
@@ -1282,8 +1312,6 @@ class Window(QMainWindow):
             item.setIcon(0, icon(self.document.resolved(node)["type"]))
             item.setToolTip(0, kind + (f"\n{node['script']}" if node.get("script") else ""))
             item.setFlags(item.flags() | Qt.ItemIsEditable)
-            if not where:
-                item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
             if "instance" in node:
                 item.setForeground(0, QColor("#e0a040"))
                 item.setIcon(OPEN, icon("scene"))
@@ -1301,9 +1329,18 @@ class Window(QMainWindow):
         """The scene that a node is an instance of."""
         self.open(self.document.node(where)["instance"])
 
-    def tree_selected(self, item, _):
-        if not self.filling and item is not None:
-            self.select(tuple(item.data(0, Qt.UserRole)))
+    def tree_selected(self, where):
+        if not self.filling:
+            self.select(where)
+
+    def tree_row_show(self):
+        """The tree's row is the node chosen's."""
+        self.filling = True
+        item = self.tree.topLevelItem(0)
+        for i in self.document.selected:
+            item = item.child(i)
+        self.tree.setCurrentItem(item)
+        self.filling = False
 
     def tree_renamed(self, item, _):
         if not self.filling:
@@ -1439,12 +1476,7 @@ class Window(QMainWindow):
         self.name_commit()
         self.document.selected = where
         self.document.end_group()
-        self.filling = True
-        item = self.tree.topLevelItem(0)
-        for i in where:
-            item = item.child(i)
-        self.tree.setCurrentItem(item)
-        self.filling = False
+        self.tree_row_show()
         self.inspector_fill()
         self.signals_fill()
         self.viewport.update()
@@ -1552,6 +1584,8 @@ class Window(QMainWindow):
                 continue
             field = self.field(name, schema, value, self.set_prop)
             field.setToolTip(schema["doc"])
+            if schema["kind"] in ("image", "wav"):
+                field.setToolTip(f"{schema['doc']}\nClick to choose it, or drag it here from the Assets list".strip())
             self.fields[name] = field
             form.addRow(name, field)
             if schema["kind"] == "wav":
@@ -1646,7 +1680,8 @@ class Window(QMainWindow):
                                 f"{'black' if sum(value) > 46 else 'white'}")
             field.clicked.connect(lambda: self.color_choose(name, value))
         elif kind in ("image", "wav"):
-            field = QPushButton(value or "(choose)")
+            field = FileField(value or "(choose)", self.assets, kind, lambda path: self.guard(
+                lambda: self.file_give(name, kind, self.project.folder / path)))
             field.clicked.connect(lambda: self.guard(lambda: self.file_choose(name, kind)))
         elif kind == "animations":
             field = QPushButton(", ".join(value) or "(none)")
@@ -1673,15 +1708,21 @@ class Window(QMainWindow):
     def file_choose(self, name, kind):
         path, _ = QFileDialog.getOpenFileName(self, name, str(self.project.folder / "assets"),
                                               "PNG (*.png)" if kind == "image" else SOUND_FILES)
-        if not path:
-            return
+        if path:
+            self.file_give(name, kind, path)
+
+    def file_give(self, name, kind, path):
+        path = self.file_fit(kind, path)
+        if path:
+            self.set_and_show(name, path)
+
+    def file_fit(self, kind, path):
+        """The file as the scenes have it, once it is in the project and the Saturn can use it; None if that was cancelled."""
         if not Path(path).resolve().is_relative_to(self.project.folder) or (
                 kind == "wav" and not sound_fits(path) and not is_music(path)):
             added = self.assets.add([path], "assets")       # from outside the project, or to convert
-            if added:
-                self.set_and_show(name, added[0])
-            return
-        self.set_and_show(name, Path(path).resolve().relative_to(self.project.folder).as_posix())
+            return added[0] if added else None
+        return Path(path).resolve().relative_to(self.project.folder).as_posix()
 
     def camera_limits_show(self, node):
         """limit_to_map takes the place of the four: they show where it stops."""
@@ -1697,7 +1738,8 @@ class Window(QMainWindow):
         if "instance" in own:
             form.addRow("script", QLabel(script or "(none)"))
         else:
-            box = QComboBox()
+            box = self.fields["script"] = DropField(self.scripts, lambda text: self.statusBar().showMessage(text, 2000))
+            box.setToolTip("What the node does. Choose it, or drag it here from the Scripts list")
             box.addItems(["(none)", *self.project.scripts])
             box.setCurrentText(script or "(none)")
             box.activated.connect(lambda i: self.edit_later(
@@ -1748,8 +1790,8 @@ class Window(QMainWindow):
 
     def scene_choice(self, name, value):
         """The list of the project's scenes, for a script's EXPORT(ScenePath, ...)."""
-        field = self.fields[f"export.{name}"] = QComboBox()
-        field.setToolTip("The script's own: a scene of the project")
+        field = self.fields[f"export.{name}"] = DropField(self.scenes, lambda text: self.statusBar().showMessage(text, 2000))
+        field.setToolTip("The script's own: a scene of the project. Choose it, or drag it here from the Scenes list")
         paths = self.project.scene_paths()
         field.addItems(paths if value in paths else [value, *paths])       # one that is gone is shown too
         field.setCurrentIndex(field.findText(value))
@@ -1760,8 +1802,8 @@ class Window(QMainWindow):
         """The list of the scene's nodes, for a script's EXPORT(Node *, ...)."""
         if value and name not in own.get("exports", {}):
             value = join(self.document.name_path(self.document.selected), value)    # the instance's own, inside it
-        field = self.fields[f"export.{name}"] = QComboBox()
-        field.setToolTip("The script's own: a node of this scene")
+        field = self.fields[f"export.{name}"] = NodeField(self.tree, lambda text: self.statusBar().showMessage(text, 2000))
+        field.setToolTip("The script's own: a node of this scene. Choose it, or drag it here from the Scene tree")
         paths = self.document.node_paths()
         field.addItem("(none)", "")
         for path in paths:
@@ -1774,6 +1816,42 @@ class Window(QMainWindow):
 
     def edit_later(self, change):
         QTimer.singleShot(0, lambda: self.guard(lambda: self.edit(change)))
+
+    def script_give(self, where, script):
+        self.select(where)
+        if self.document.node().get("script") != script:       # the one it has keeps its values
+            self.edit(lambda: self.document.set_script(script))
+
+    def asset_give(self, where, file):
+        """To a node that has a picture or a sound, as its own; in any other, a new Sprite2D or AudioPlayer with it."""
+        self.select(where)
+        kind = "image" if file.lower().endswith(".png") else "wav"
+        file = self.file_fit(kind, self.project.folder / file)
+        if not file:
+            return
+        node = self.document.resolved(self.document.node())
+        takes = next((name for name, schema in nodes.properties(node["type"]).items() if schema["kind"] == kind), None)
+        if takes is None:
+            name = camel(file)
+            new = ({"name": name, "type": "Sprite2D", "props": {"texture": file, **self.frame_size(file)}} if kind == "image" else
+                   {"name": name + "Sound", "type": "AudioPlayer", "props": {"sound": file}})
+            self.edit(lambda: self.document.add(new))
+        elif nodes.value(node, takes) != file:
+            size = self.frame_size(file, node) if node["type"] in SPRITES else {}
+            self.edit(lambda: self.document.set_props({takes: file, **size}))
+
+    def frame_size(self, file, node=None):
+        """The sprite's properties for its frames to be right in another picture: as they are if it is cut whole in them, else all
+        of it, if a sprite can be that large."""
+        picture = QPixmap(str(self.project.folder / file))
+        w, h = picture.width(), picture.height()
+        if node and nodes.value(node, "texture") and not w % nodes.value(node, "frame_w") and not h % nodes.value(node, "frame_h"):
+            return {}
+        if w and not w % 8 and w <= nodes.SPRITE["frame_w"]["max"] and h <= nodes.SPRITE["frame_h"]["max"]:
+            return {"frame_w": w, "frame_h": h, "frame": 0}
+        self.log.appendPlainText(f"{file} is {w}x{h}, and a sprite's frame is a multiple of 8 wide, up to "
+                                 f"{nodes.SPRITE['frame_w']['max']}x{nodes.SPRITE['frame_h']['max']}: set its frame_w and frame_h")
+        return {}
 
     def script_new(self):
         name, ok = QInputDialog.getText(self, "New script", "Name:", text=self.document.node()["name"].lower())

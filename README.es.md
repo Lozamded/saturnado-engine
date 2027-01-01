@@ -162,7 +162,8 @@ una acción, los scripts que aún la usan salen en el panel Output. **Save** gua
 ## Elegir el editor de texto
 
 **Edit > Editor settings...** tiene el programa que abre los scripts: con **Open script** en el inspector, o desde la pestaña
-**Scripts**. Elige uno de la lista, búscalo con **Browse...** o escribe su comando, con opciones si las necesita: `code -r`. Uno que
+**Scripts**. Para dar un script a un nodo, arrástralo desde esa pestaña hasta el
+nodo, en **Scene tree**, o hasta **script**, en el inspector. Elige uno de la lista, búscalo con **Browse...** o escribe su comando, con opciones si las necesita: `code -r`. Uno que
 funciona en una terminal necesita también la terminal: `konsole -e vim`. Vale para todos los proyectos de este ordenador.
 
 ## Poner nombre a los nodos
@@ -210,7 +211,8 @@ PC y los convierte en lo que la Saturn reproduce. Tus archivos quedan como está
 2. Indica dónde empieza y acaba, su fundido final (**Fade out**) y su calidad (**Quality**). **Listen** lo reproduce como quedará.
 3. Mira su tamaño: todos los sonidos de una escena comparten unos 500 KB. Son 11 segundos a 22 050 Hz y 16 bits, o 45 con la
    calidad más baja. Uno más largo empieza como **Music**.
-4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer. **Play**, debajo, lo reproduce ahí mismo.
+4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer, o arrástralo allí desde la pestaña **Assets**.
+   Si lo sueltas en un nodo de **Scene tree**, un AudioPlayer lo toma, y cualquier otro nodo recibe un AudioPlayer nuevo con él. **Play**, debajo, lo reproduce ahí mismo.
 
 **Music** es una pista del disco, como en un CD: puede ser larga, en estéreo, y no ocupa memoria de sonido. Un AudioPlayer la
 reproduce como cualquier sonido, con estas diferencias:
@@ -236,6 +238,15 @@ Las pestañas **Scenes**, **Scripts** y **Assets** muestran los archivos del pro
 elige **Rename...**, o selecciónalo y pulsa **F2**. Las escenas que lo usan siguen al nombre nuevo, igual que la escena
 principal y cada `scene_nombre` de los scripts. Hazlo aquí y no en el gestor de archivos, que deja las escenas con el nombre
 anterior. No se puede deshacer: vuelve a ponerle el nombre de antes.
+
+## Soltar archivos en los nodos
+
+Arrastra una imagen o un sonido desde la pestaña **Assets** hasta un nodo de **Scene tree**. Si el nodo ya tiene uno propio, como un
+Sprite2D o un AudioPlayer, lo toma. Cualquier otro recibe un Sprite2D o un AudioPlayer nuevo con él. La imagen se ve entera si cabe en
+un sprite: si tiene varios fotogramas, pon su tamaño en **frame_w** y **frame_h**.
+
+Suelta una imagen en la propia escena y se crea allí un Sprite2D. **Ctrl** lo ajusta a 8 píxeles. Va dentro del nodo elegido, si es
+un Node, un Node2D o un Parallax2D, o si no, en el primer nodo de la escena.
 
 ## Animar sprites
 
@@ -441,8 +452,8 @@ void _process(Node *self)       /* en cada fotograma */
 | `@export var n: int`, `b: bool` | `EXPORT(int, n, 3);`, `EXPORT(bool, b, true);` |
 | `@export var title = "HELLO"` | `EXPORT(String, title, "HELLO");` Un texto para leer: `label_set_text($("Title"), "%s", me->title)` |
 | `@export var waves: Array[int] = [5, 8]` | `EXPORT(int, waves[3], {5, 8});` De cualquier tipo, con tamaño fijo, hasta 64. Lo que no tiene valor es 0. `me->waves[i]` |
-| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Es NULL si no se elige ninguno, y cuando se libera |
-| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Su ruta, que se elige en el inspector entre las escenas del proyecto |
+| `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Se elige en el inspector, o se arrastra allí desde **Scene tree**. Es NULL si no se elige ninguno, y cuando se libera |
+| `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Su ruta, que se elige en el inspector entre las escenas del proyecto, o se arrastra allí desde la pestaña **Scenes** |
 | `speed` | `me->speed` |
 | `$Sprite`, `get_node_or_null("../X")` | `$("Sprite")`, `get_node(self, "../X")` |
 | `$JumpSound.play()` | `play("JumpSound")` |
@@ -475,6 +486,8 @@ Las velocidades se miden en píxeles por fotograma, no por segundo.
 - Los TileMaps van siempre debajo de los sprites, o encima de todos ellos con `front`; `z_index` ordena lo demás.
 - El ancho del fotograma de un sprite es múltiplo de 8. Lo más barato es usar 15 colores o menos; como máximo, 4 texturas
   de 16 a 255 colores a la vez.
+- 1 MB de memoria principal para el programa, los dibujos de todas las escenas y los mapas de tiles, y otro para los sonidos
+  de todas las escenas. Si un juego no cabe, la compilación lo dice, y qué es lo más grande.
 - 428 KB de sprites cargados a la vez. Se cargan la primera vez que se usan y se liberan con `change_scene`.
 - Un Area2D detecta 8 objetos a la vez.
 

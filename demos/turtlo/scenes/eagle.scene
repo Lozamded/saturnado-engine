@@ -69,8 +69,18 @@
           "shape_h": 150,
           "layer": 0
         }
+      },
+      {
+        "name": "defeated",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/sfx/eagle4.wav"
+        }
       }
-    ]
+    ],
+    "exports": {
+      "defeated_sound": "defeated"
+    }
   },
   "connections": [
     {
