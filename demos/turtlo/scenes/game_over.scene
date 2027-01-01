@@ -72,7 +72,7 @@
         }
       },
       {
-        "name": "AudioPlayer",
+        "name": "gameovertheme",
         "type": "AudioPlayer",
         "props": {
           "sound": "assets/sounds/music/No_More_Magic.ogg",
@@ -80,6 +80,15 @@
           "loop": true
         },
         "children": []
+      },
+      {
+        "name": "rain",
+        "type": "AudioPlayer",
+        "props": {
+          "sound": "assets/sounds/sfx/rain.wav",
+          "loop": true,
+          "autoplay": true
+        }
       },
       {
         "name": "bg_01",

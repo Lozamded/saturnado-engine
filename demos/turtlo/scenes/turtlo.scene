@@ -129,7 +129,7 @@
         "name": "JumpSound",
         "type": "AudioPlayer",
         "props": {
-          "sound": "assets/sounds/sfx/jump.wav",
+          "sound": "assets/sounds/sfx/Jump.wav",
           "volume": 200
         }
       },

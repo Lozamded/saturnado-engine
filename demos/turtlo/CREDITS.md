@@ -22,6 +22,9 @@ By **Luis Zuno ([@ansimuz](https://ansimuz.itch.io/))**. Thank you!
 # Music and SFX
 
 [packsmithy](https://opengameart.org/content/packsmithy-sfx-sampler-30-synthesised-sound-effects-ui-retro-horror-sci-fi-glitch)
+[Ylmir](https://opengameart.org/content/rain-loopable)
+[popora](https://opengameart.org/content/iron-8bit-sound-effect)
+[jalastram]https://opengameart.org/content/8-bit-jump-1
 [Reemax](https://opengameart.org/content/rpg-sound-package)
 [Tinysized SFX Library](https://opengameart.org/content/fantasy-sound-effects-tinysized-sfx)(http://www.vehiclemusic.eu)
 [flush](https://opengameart.org/content/16bit-success-sound)

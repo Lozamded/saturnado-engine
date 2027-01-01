@@ -68,6 +68,12 @@ class Demo(unittest.TestCase):
         played = {int(m[1]) for line in lines if (m := re.match(r"drawSpriteFrame \d+ (\d+)", line))}
         # the thrust, upwards, the spin, downwards and into his shell
         self.assertLessEqual({8, 23, 24, 25, 26, 12, 13, 14, 15, 27, 28, 22}, played)
+        # Downwards, the mace sounds as it goes into the floor: once, and as nothing else in this run, which hits no enemy.
+        frames = "\n".join(lines).split("endFrame")
+        landed = next(i for i, text in enumerate(frames) if re.search(r"drawSpriteFrame \d+ 28 ", text))
+        sounds = [(i, m) for i, text in enumerate(frames) for m in re.findall(r"playSound (\d+)", text)]
+        hits = [i for i, sound in sounds if sound == next((s for j, s in sounds if abs(j - landed) <= 1), None)]
+        self.assertEqual(len(hits), 1, sounds)
 
     def test_turtlo_loses_shells_and_lives_and_the_game(self):
         """Walking right into every enemy: the HUD tells it, and after the last life, GAME OVER, until START."""

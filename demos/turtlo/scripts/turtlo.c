@@ -360,6 +360,7 @@ _walk(Node *self)
 		me->down = false;
 		me->attack = me->stuck_frames;
 		sprite_play(me->sprite, "down_land");
+		play("HitSound");		/* the mace goes into the floor */
 	}
 
 	if (me->attack > 0 || way != 0 || !self->body.on_floor || me->sprite->sprite.finished) {

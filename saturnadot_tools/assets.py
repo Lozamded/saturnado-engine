@@ -17,7 +17,8 @@ from .compiler import Compiler
 from .icons import icon
 from .project import ASSET_KINDS, ProjectError, file_name, scene_files
 
-ICON = 32
+ICON = 32               # the pictures, to be told apart
+SMALL_ICON = 16         # the folders and the sounds
 COUNTED = 1 << 20       # the colours of a picture with more dots than this aren't counted: it takes long
 USES_SHOWN = 6
 
@@ -181,9 +182,9 @@ class Assets(QWidget):
             closed = set(self.closed)
             self.tree.clear()
             items = {"assets": self.tree.invisibleRootItem()}
-            style = self.style()
+            folder_icon = self.small_icon(QStyle.SP_DirIcon)
             for folder in folders[1:]:
-                items[folder] = self.row(items, folder, style.standardIcon(QStyle.SP_DirIcon), "")
+                items[folder] = self.row(items, folder, folder_icon, "")
             for file, stamp in files.items():
                 if self.known.get(file, (None,))[0] != stamp:
                     self.known[file] = (stamp, self.icon(file), *about(self.full(file)))
@@ -205,9 +206,12 @@ class Assets(QWidget):
         item.setForeground(1, self.palette().placeholderText())
         return item
 
+    def small_icon(self, which):
+        return QIcon(self.style().standardIcon(which).pixmap(QSize(SMALL_ICON, SMALL_ICON), self.devicePixelRatioF()))
+
     def icon(self, path):
         if path.lower().endswith((".wav", ".ogg")):
-            return self.style().standardIcon(QStyle.SP_MediaVolume)
+            return self.small_icon(QStyle.SP_MediaVolume)
         picture = QPixmap(str(self.full(path)))
         if picture.isNull():
             return self.style().standardIcon(QStyle.SP_MessageBoxWarning)

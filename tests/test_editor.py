@@ -65,6 +65,38 @@ class Editor(unittest.TestCase):
         view = self.window.viewport
         return (QPointF(x, y) * view.zoom + view.pan).toPoint()
 
+    @unittest.skipIf(os.name == "nt", "the player here is a shell script")
+    def test_the_inspector_plays_a_sound(self):
+        window, said = self.window, self.temporary / "said"
+        program = self.temporary / "ffplay"
+        program.write_text(f'#!/bin/sh\necho "$@" > "{said}.new"\nmv "{said}.new" "{said}"\nexec sleep 30\n')
+        program.chmod(0o755)
+        window.open("scenes/player.scene")
+        window.edit(lambda: window.document.add_type("AudioPlayer"))
+        self.assertFalse(window.fields["play"].isEnabled())     # no sound yet
+        window.document.set_prop("sound", "assets/jump.wav")
+        window.document.set_prop("volume", 51)
+        window.document.set_prop("loop", True)
+        window.inspector_fill()
+        self.assertEqual(window.fields["play"].text(), "Play")
+        with mock.patch("saturnadot_tools.sounds.shutil.which", return_value=str(program)):
+            window.fields["play"].click()
+            self.assertEqual(window.fields["play"].text(), "Stop")
+            for _ in range(200):
+                if said.exists():
+                    break
+                QTest.qWait(10)
+            self.assertIn("-volume 20 -loop 0 ", said.read_text())
+            self.assertTrue(said.read_text().strip().endswith("assets/jump.wav"))
+            window.inspector_fill()         # the same node: it goes on
+            self.assertEqual((window.player.playing(), window.fields["play"].text()), (True, "Stop"))
+            window.fields["play"].click()
+            self.assertEqual((window.player.playing(), window.fields["play"].text()), (False, "Play"))
+            window.fields["play"].click()
+            window.select(())               # another node: it stops
+            self.assertFalse(window.player.playing())
+            self.assertNotIn("play", window.fields)
+
     def find(self, name):
         def walk(node, where):
             if node["name"] == name:

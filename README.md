@@ -202,7 +202,7 @@ makes them into what the Saturn plays. Your files stay as they are. It needs FFm
 2. Set where it starts and ends, its fade out and its quality. **Listen** plays it as it will be.
 3. Look at its size: all the sounds of a scene share about 500 KB. That is 11 seconds at 22,050 Hz and 16 bits, or 45 at the
    smallest quality. A longer one starts as **Music**.
-4. Press **Import**, and choose it in an AudioPlayer's **sound**.
+4. Press **Import**, and choose it in an AudioPlayer's **sound**. **Play**, below it, plays it there.
 
 **Music** is a track of the disc, as in a CD: it can be long, in stereo, and takes none of the sound memory. An AudioPlayer plays it
 as any sound, with these differences:

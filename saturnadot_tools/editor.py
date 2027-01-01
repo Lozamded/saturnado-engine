@@ -24,7 +24,7 @@ from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scen
 from .project_settings import ProjectSettings, qcolor
 from .scene_tree import SceneTree
 from .sprite_frames import SpriteFrames
-from .sounds import FILTER as SOUND_FILES, fits as sound_fits
+from .sounds import FILTER as SOUND_FILES, Player, fits as sound_fits
 from .tiles import Palette, PaletteView, pattern, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -744,6 +744,9 @@ class Window(QMainWindow):
         self.tileset_scale = 2      # the inspector's: it is kept from one node to another
         self.tile_editor = None     # the big one, while it is open
         self.process = None
+        self.player = Player(self)  # what the inspector's Play plays
+        self.player.finished.connect(lambda *_: self.play_show())
+        self.played = None          # the scene, the node and the sound that it plays
         self.filling = False
         self.resize(1360, 820)
 
@@ -1214,7 +1217,11 @@ class Window(QMainWindow):
         self.update_title()
 
     def closeEvent(self, event):
-        event.accept() if self.leaving or self.may_leave() else event.ignore()
+        if self.leaving or self.may_leave():
+            self.player.stop()
+            event.accept()
+        else:
+            event.ignore()
 
     # What is shown
 
@@ -1453,6 +1460,8 @@ class Window(QMainWindow):
         self.filling = True
         self.fields = {}
         node = self.document.resolved(self.document.node())
+        if self.played != self.sound_shown():
+            self.player.stop()
         panel = QWidget()
         form = QFormLayout(panel)
         own = self.document.node()
@@ -1505,6 +1514,13 @@ class Window(QMainWindow):
             field.setToolTip(schema["doc"])
             self.fields[name] = field
             form.addRow(name, field)
+            if schema["kind"] == "wav":
+                play = self.fields["play"] = QPushButton()
+                play.setToolTip("Plays it here, about as loud as its volume says, and with loop, until it is stopped")
+                play.setEnabled(bool(value) and (self.project.folder / value).is_file())
+                play.clicked.connect(lambda: self.guard(self.sound_play))
+                form.addRow("", play)
+                self.play_show()
             if schema.get("optional") and value:
                 none = QPushButton("Take the picture off")
                 none.clicked.connect(lambda _=False, name=name: self.set_and_show(name, ""))
@@ -1515,6 +1531,32 @@ class Window(QMainWindow):
         self.inspector.setWidget(panel)
         self.filling = False
         self.sprite_frames_show()
+
+    def sound_shown(self):
+        """The scene, the node chosen and its sound."""
+        node = self.document.resolved(self.document.node())
+        return self.document.path, self.document.selected, node.get("props", {}).get("sound")
+
+    def sound_play(self):
+        """Plays the node's sound, or stops it."""
+        if self.player.playing():
+            return self.player.stop()
+        node = self.document.resolved(self.document.node())
+        path = self.project.folder / nodes.value(node, "sound")
+        if not path.is_file():
+            raise ProjectError(f"{nodes.value(node, 'sound')} isn't there")
+        full = 128 if is_music(path) else 255       # as the game: music is at its loudest from 128
+        self.played = self.sound_shown()
+        self.player.play(path, "-volume", min(100, round(nodes.value(node, "volume") * 100 / full)),
+                         "-loop", 0 if nodes.value(node, "loop") else 1)
+        self.play_show()
+
+    def play_show(self):
+        button = self.fields.get("play")
+        if button is not None:
+            playing = self.player.playing()
+            button.setText("Stop" if playing else "Play")
+            button.setIcon(icon("stop" if playing else "run"))
 
     def sprite_frames_show(self):
         document = self.document

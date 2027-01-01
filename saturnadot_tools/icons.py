@@ -35,6 +35,7 @@ NODES = {
 }
 OTHERS = {
     "run": ("#30a050", '<path d="M4 2.5l9 5.5-9 5.5z" fill="{c}"/>'),
+    "stop": ("#d04848", '<rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="{c}"/>'),
     "build": ("INK", '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.7"/><path d="M8 4.3A3.7 3.7 0 0 1 11.7 8"/>'),     # a disc
     "folder": ("INK", '<path d="M1.5 13V3.5h4.5l1.5 2h7V13z"/>'),
     "scene": ("INK", '<path d="M2 6.5h12V14H2zM2 6.5l-.5-2.6 12-2.2.5 2.4zM5 6l1.6-3M9 5.2l1.6-2.9"/>'),     # a clapperboard

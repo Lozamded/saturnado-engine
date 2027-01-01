@@ -188,6 +188,25 @@ class Wave(QWidget):
                              QColor("#40c080" if inside else "#5a5e68"))
 
 
+class Player(QProcess):
+    """Plays a file here with FFmpeg's ffplay, or where it isn't installed, with the desktop's own player."""
+    def playing(self):
+        return self.state() != QProcess.NotRunning
+
+    def play(self, path, *options):
+        self.stop()
+        program = shutil.which("ffplay")
+        if program is None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        else:
+            self.start(program, ["-nodisp", "-autoexit", "-loglevel", "quiet", *map(str, options), str(path)])
+
+    def stop(self):
+        if self.playing():
+            self.kill()
+            self.waitForFinished(1000)
+
+
 class SoundImport(QDialog):
     """The files chosen, one by one: each with its own cut and quality. Once accepted, write() makes them."""
     def __init__(self, paths, used=0, parent=None):
@@ -196,7 +215,7 @@ class SoundImport(QDialog):
         self.setWindowTitle("Import sounds")
         self.used, self.filling, self.current = used, False, None
         self.temporary = tempfile.TemporaryDirectory()
-        self.player = QProcess(self)
+        self.player = Player(self)
         self.player.finished.connect(lambda *_: self.play_button.setText("Listen"))
         self.sounds, self.failed = [], []
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -357,24 +376,19 @@ class SoundImport(QDialog):
         self.wave.show_sound(sound)
 
     def play(self):
-        if self.player.state() != QProcess.NotRunning:
+        if self.player.playing():
             return self.stop()
         path = Path(self.temporary.name) / f"listen{self.current.suffix}"
         try:
             self.current.write(path)
         except ProjectError as e:
             return self.note.setText(str(e))
-        program = shutil.which("ffplay")
-        if program is None:             # the desktop's own player
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-            return
-        self.play_button.setText("Stop")
-        self.player.start(program, ["-nodisp", "-autoexit", "-loglevel", "quiet", str(path)])
+        self.player.play(path)
+        if self.player.playing():
+            self.play_button.setText("Stop")
 
     def stop(self):
-        if self.player.state() != QProcess.NotRunning:
-            self.player.kill()
-            self.player.waitForFinished(1000)
+        self.player.stop()
 
     def write(self, folder):
         """Makes them there; their paths."""

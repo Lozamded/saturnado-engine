@@ -204,7 +204,7 @@ PC y los convierte en lo que la Saturn reproduce. Tus archivos quedan como está
 2. Indica dónde empieza y acaba, su fundido final (**Fade out**) y su calidad (**Quality**). **Listen** lo reproduce como quedará.
 3. Mira su tamaño: todos los sonidos de una escena comparten unos 500 KB. Son 11 segundos a 22 050 Hz y 16 bits, o 45 con la
    calidad más baja. Uno más largo empieza como **Music**.
-4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer.
+4. Pulsa **Import** y elígelo en **sound**, en un AudioPlayer. **Play**, debajo, lo reproduce ahí mismo.
 
 **Music** es una pista del disco, como en un CD: puede ser larga, en estéreo, y no ocupa memoria de sonido. Un AudioPlayer la
 reproduce como cualquier sonido, con estas diferencias:
