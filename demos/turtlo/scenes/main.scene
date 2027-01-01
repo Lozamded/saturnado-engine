@@ -34,6 +34,9 @@
           "text": "Press Start"
         },
         "script": "scripts/press_start.c",
+        "exports": {
+          "sound": "press_start/AudioPlayer"
+        },
         "children": [
           {
             "name": "Blink",
@@ -41,6 +44,13 @@
             "props": {
               "frames": 30,
               "autostart": true
+            }
+          },
+          {
+            "name": "AudioPlayer",
+            "type": "AudioPlayer",
+            "props": {
+              "sound": "assets/sounds/sfx/sfx_-_success.wav"
             }
           }
         ]

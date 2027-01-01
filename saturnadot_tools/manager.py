@@ -1,15 +1,15 @@
 """The project manager: the projects this computer knows, and the one window that is open."""
 import json
-import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
+from .editor_settings import config_folder
 from .project import PROJECT_FILE, ProjectError, new_project, plain_name, read_json
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +20,7 @@ class ProjectList:
 
     def __init__(self, path=None):
         if path is None:
-            config = os.environ.get("SATURNADOT_CONFIG") or Path(
-                QStandardPaths.writableLocation(QStandardPaths.GenericConfigLocation)) / "saturnadot"
-            path = Path(config) / "projects.json"
+            path = config_folder() / "projects.json"
         self.path = Path(path)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))

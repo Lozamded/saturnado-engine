@@ -158,6 +158,12 @@ python3 -m unittest discover -s tests       # the engine's own tests
 actions**: add one, give it a name and tick its buttons. In a script, `jump` is `ACTION_JUMP`. If you rename or remove an action, the
 scripts that still use it are listed in the Output panel. **Save** writes `project.saturnadot` at once; Ctrl+Z doesn't undo it.
 
+## Choose the text editor
+
+**Edit > Editor settings...** has the program that opens the scripts: with **Open script** in the inspector, or from the **Scripts**
+tab. Choose one of the list, look for it with **Browse...**, or write its command, with options if it needs them: `code -r`. One that
+runs in a terminal needs the terminal too: `konsole -e vim`. It is for every project in this computer.
+
 ## Name the nodes
 
 A new node is called as its type. To give it a name of its own, choose it and write it in **name**, at the top of the
@@ -387,7 +393,8 @@ two or three times the processor's time of a sprite as it is, which is little. S
 drawn by hand look better.
 
 To use a part of a scene again, right-click its node in the **Scene tree** and choose **Save as scene...**: it goes to a scene
-file of its own with all that is under it, and an instance of it takes its place.
+file of its own with all that is under it, and an instance of it takes its place. To change that scene, click the
+clapperboard beside the instance in the tree, or **Open scene** in the inspector or the right-click menu.
 
 ## A script
 
@@ -398,7 +405,7 @@ SIGNAL(died);                   /* a signal of its own: SIGNAL_DIED */
 
 SCRIPT(Player)                  /* the data that each node with this script has: me */
 {
-	EXPORT(fx, speed, 2);   /* in the inspector; an int, an fx or a bool */
+	EXPORT(fx, speed, 2);   /* in the inspector; an int, an fx, a bool, a float or a String */
 	int lives;              /* starts at 0 */
 	Node *sprite;
 };
@@ -422,6 +429,9 @@ void _process(Node *self)       /* every frame */
 |---|---|
 | `_ready`, `_process`, `_exit_tree` | the same names, with `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
+| `@export var n: int`, `b: bool` | `EXPORT(int, n, 3);`, `EXPORT(bool, b, true);` |
+| `@export var title = "HELLO"` | `EXPORT(String, title, "HELLO");` A text to read: `label_set_text($("Title"), "%s", me->title)` |
+| `@export var waves: Array[int] = [5, 8]` | `EXPORT(int, waves[3], {5, 8});` Of any type, with a fixed size, up to 64. What has no value is 0. `me->waves[i]` |
 | `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` It is NULL if none is chosen, and once it is freed |
 | `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Its path, chosen in the inspector from the project's scenes |
 | `speed` | `me->speed` |
@@ -446,7 +456,8 @@ void _process(Node *self)       /* every frame */
 `player_die(node)`, unless they are `static`. A signal calls a `void name(Node *self, Node *other)` of the script of the
 node it is connected to; connecting one in the editor adds the function if it isn't there.
 
-Numbers with a fraction are `fx`, 16.16 fixed point: `FX(1.5)`, `fx_mul(a, b)`. No `float`: the SH-2 has no FPU.
+Numbers with a fraction are `fx`, 16.16 fixed point: `FX(1.5)`, `fx_mul(a, b)`. The SH-2 has no FPU, so `float` works but is slow:
+prefer `fx`. To use an `EXPORT(float, ...)` with the engine, turn it into an `fx` once, in `_ready`: `fx_from_float(me->speed)`.
 Velocities are in dots a frame, not a second.
 
 ## The Saturn's limits, checked by the build where it can

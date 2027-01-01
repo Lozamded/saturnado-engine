@@ -159,6 +159,12 @@ python3 -m unittest discover -s tests       # las pruebas del propio motor
 **acciones de entrada**: añade una, ponle nombre y marca sus botones. En un script, `jump` es `ACTION_JUMP`. Si renombras o quitas
 una acción, los scripts que aún la usan salen en el panel Output. **Save** guarda `project.saturnadot` al momento; Ctrl+Z no lo deshace.
 
+## Elegir el editor de texto
+
+**Edit > Editor settings...** tiene el programa que abre los scripts: con **Open script** en el inspector, o desde la pestaña
+**Scripts**. Elige uno de la lista, búscalo con **Browse...** o escribe su comando, con opciones si las necesita: `code -r`. Uno que
+funciona en una terminal necesita también la terminal: `konsole -e vim`. Vale para todos los proyectos de este ordenador.
+
 ## Poner nombre a los nodos
 
 Un nodo nuevo se llama como su tipo. Para darle un nombre propio, elígelo y escríbelo en **name**, arriba en el inspector,
@@ -396,6 +402,8 @@ tosco en algunos ángulos: para pocas posiciones quedan mejor unos frames dibuja
 
 Para reutilizar una parte de una escena, haz clic derecho en su nodo en **Scene tree** y elige **Save as scene...**: pasa a un
 archivo de escena propio con todo lo que tiene debajo, y una instancia ocupa su lugar.
+Para cambiar esa escena, pulsa la claqueta junto a la instancia en el árbol, u **Open scene** en el inspector o en el menú del
+clic derecho.
 
 ## Un script
 
@@ -406,7 +414,7 @@ SIGNAL(died);                   /* una señal propia: SIGNAL_DIED */
 
 SCRIPT(Player)                  /* los datos de cada nodo que usa este script: me */
 {
-	EXPORT(fx, speed, 2);   /* en el inspector; un int, un fx o un bool */
+	EXPORT(fx, speed, 2);   /* en el inspector; un int, un fx, un bool, un float o un String */
 	int lives;              /* empieza en 0 */
 	Node *sprite;
 };
@@ -430,6 +438,9 @@ void _process(Node *self)       /* en cada fotograma */
 |---|---|
 | `_ready`, `_process`, `_exit_tree` | los mismos nombres, con `(Node *self)` |
 | `@export var speed = 2.0` | `EXPORT(fx, speed, 2);` |
+| `@export var n: int`, `b: bool` | `EXPORT(int, n, 3);`, `EXPORT(bool, b, true);` |
+| `@export var title = "HELLO"` | `EXPORT(String, title, "HELLO");` Un texto para leer: `label_set_text($("Title"), "%s", me->title)` |
+| `@export var waves: Array[int] = [5, 8]` | `EXPORT(int, waves[3], {5, 8});` De cualquier tipo, con tamaño fijo, hasta 64. Lo que no tiene valor es 0. `me->waves[i]` |
 | `@export var target: Node2D` | `EXPORT(Node *, target, NULL);` Es NULL si no se elige ninguno, y cuando se libera |
 | `@export_file var next_scene` | `EXPORT(ScenePath, next_scene, "scenes/level.scene");` Su ruta, que se elige en el inspector entre las escenas del proyecto |
 | `speed` | `me->speed` |
@@ -454,7 +465,8 @@ void _process(Node *self)       /* en cada fotograma */
 como `player_die(node)`, salvo que sean `static`. Una señal llama a una función `void name(Node *self, Node *other)` del
 script del nodo al que está conectada; si no existe, el editor la añade al conectarla.
 
-Los números con decimales son `fx`, de punto fijo 16.16: `FX(1.5)`, `fx_mul(a, b)`. No uses `float`: el SH-2 no tiene FPU.
+Los números con decimales son `fx`, de punto fijo 16.16: `FX(1.5)`, `fx_mul(a, b)`. El SH-2 no tiene FPU: `float` funciona, pero es lento;
+mejor `fx`. Para usar un `EXPORT(float, ...)` con el motor, conviértelo en `fx` una vez, en `_ready`: `fx_from_float(me->speed)`.
 Las velocidades se miden en píxeles por fotograma, no por segundo.
 
 ## Los límites de la Saturn, que la compilación comprueba cuando puede

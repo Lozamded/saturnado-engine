@@ -205,5 +205,12 @@
       }
     ]
   },
-  "connections": []
+  "connections": [
+    {
+      "from": "pressstart_totryagain/Blink",
+      "signal": "timeout",
+      "to": "pressstart_totryagain",
+      "method": "press_start_on_blink"
+    }
+  ]
 }

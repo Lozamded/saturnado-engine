@@ -90,7 +90,7 @@ def scene_text(scene):
 FUNCTION = re.compile(r"^(\w[\w \t\n*]*?[\s*])(\w+)\s*\(([^(){};]*)\)\s*\{", re.M)
 CALLBACKS = ("_ready", "_process", "_exit_tree")
 # The types a function's declaration can use in the other scripts, which don't know this one's own.
-SHARED_TYPES = set("void bool char int long short unsigned signed const fx Node PackedScene Color size_t "
+SHARED_TYPES = set("void bool char int long short unsigned signed const fx float String Node PackedScene Color size_t "
                    "int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t".split())
 
 
@@ -102,12 +102,30 @@ def parameters(text):
     return [(re.findall(r"\w+|\*", m[1]), m[2]) for m in made] if all(made) else None
 
 
+ARRAY_MAX, EXPORTS_MAX = 64, 255        # the scenes' tables have a byte for which one it is
+EXPORT_KINDS = {"int": "int", "float": "float", "fx": "fixed", "bool": "bool", "String": "string", "Node*": "node",
+                "ScenePath": "scene"}
+ELEMENT_LEFT = {"bool": "false", "String": '""', "Node*": "NULL"}       # those an array gives no value to; 0 the others
+
+
+def array_values(text):
+    """What is between { and }, one by one, or None if it isn't that. The commas in strings and parentheses aren't its own."""
+    if not re.fullmatch(r"\{.*\}", text, re.S):
+        return None
+    values = [v.strip() for v in re.findall(r'''((?:"(?:[^"\\\n]|\\.)*"|\([^()]*\)|[^,()"])*)(?:,|$)''', text[1:-1])]
+    while values and not values[-1]:    # after the last comma
+        values.pop()
+    return values if all(values) else None
+
+
 class ScriptInfo:
     """What the build and the inspector need of a script, read from its text."""
 
     def __init__(self, path):
         text = path.read_text(encoding="utf-8")
-        text = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: "\n" * m[0].count("\n") or " ", text, flags=re.S)
+        # Without its comments; what looks like one inside a string isn't.
+        text = re.sub(r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|/\*.*?\*/|//[^\n]*''',
+                      lambda m: m[0] if m[0][0] in "\"'" else "\n" * m[0].count("\n") or " ", text, flags=re.S)
         if re.search(r"\bSCRIPT\(\s*\w+\s*,", text):
             raise ProjectError(f"{path}: SCRIPT(Name, ...) at the end is the old way: put the data in SCRIPT(Name) "
                                "{ ... }; at the start, and name the functions _ready and _process (see README.md)")
@@ -117,23 +135,35 @@ class ScriptInfo:
         self.path = path
         self.name = names[0]
         self.exports = []
-        for kind, field, default in re.findall(
-                r"\bEXPORT\(\s*(Node\s*\*|\w+)\s*,\s*(\w+)\s*,\s*((?:[^()]|\([^()]*\))+?)\s*\)\s*;", text):
-            kinds = {"int": "int", "fx": "fixed", "bool": "bool", "Node*": "node", "ScenePath": "scene"}
+        found = re.findall(
+            r'\bEXPORT\(\s*(Node\s*\*|\w+)\s*,\s*(\w+)\s*(\[[^\]]*\])?\s*,\s*((?:"(?:[^"\\\n]|\\.)*"|[^()"]|\([^()]*\))+?)\s*\)\s*;', text)
+        for kind, field, size, default in found:
             kind = "".join(kind.split())
-            if kind not in kinds:
-                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int, an fx, a bool, a Node * or a ScenePath")
-            if kind == "bool" and default not in ("true", "false"):
-                raise ProjectError(f"{path}: EXPORT(bool, {field}, {default}): true or false")
-            if kind == "Node*" and default != "NULL":
-                raise ProjectError(f"{path}: EXPORT(Node *, {field}, NULL): the node is chosen in the inspector")
-            if kind == "ScenePath":
-                if not re.fullmatch(r'"[^"]*"', default):
-                    raise ProjectError(f'{path}: EXPORT(ScenePath, {field}, {default}): a scene\'s path, as "scenes/main.scene"')
-                default = default[1:-1]
-            self.exports.append(dict(name=field, kind=kinds[kind], text=default))
-        if len(self.exports) != len(re.findall(r"\bEXPORT\(", text)):
-            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, fx, bool, Node * or ScenePath, name, value);")
+            if kind not in EXPORT_KINDS:
+                raise ProjectError(f"{path}: EXPORT({kind}, {field}, ...): an int, a float, an fx, a bool, a String, a Node * "
+                                   "or a ScenePath")
+            if not size:
+                self._export(kind, field, default)
+                continue
+            # Each of an array's is an export as the others, called name[0], name[1]...
+            size = size[1:-1].strip()
+            named = re.search(rf"^[ \t]*#[ \t]*define[ \t]+{re.escape(size)}[ \t]+\(?(\d+)\)?[ \t]*$", text, re.M) if size else None
+            count, values = named[1] if named else size, array_values(default)
+            if not count.isdecimal() or not 1 <= int(count) <= ARRAY_MAX:
+                raise ProjectError(f"{path}: EXPORT({kind}, {field}[{size}], ...): its size is a number from 1 to {ARRAY_MAX}, or a "
+                                   "#define of this script with one")
+            if values is None or len(values) > int(count):
+                raise ProjectError(f"{path}: EXPORT({kind}, {field}[{size}], {default}): up to {count} values, as {{1, 2, 3}}")
+            if kind == "ScenePath" and len(values) < int(count):
+                raise ProjectError(f"{path}: EXPORT(ScenePath, {field}[{size}], ...): it needs its {count} scenes")
+            values += [ELEMENT_LEFT.get(kind, "0")] * (int(count) - len(values))
+            for i, value in enumerate(values):
+                self._export(kind, f"{field}[{i}]", value)
+        if len(self.exports) > EXPORTS_MAX:
+            raise ProjectError(f"{path}: {len(self.exports)} exports, each of an array's counted, and there is room for {EXPORTS_MAX}")
+        if len(found) != len(re.findall(r"\bEXPORT\(", text)):
+            raise ProjectError(f"{path}: an EXPORT that isn't EXPORT(int, float, fx, bool, String, Node * or ScenePath, "
+                               "name, value);")
         # The scenes it names as strings: the build looks whether they are there.
         self.scenes = {e["text"] for e in self.exports if e["kind"] == "scene"}
         self.scenes |= set(re.findall(r'\bchange_scene_to_file\(\s*"([^"]*)"\s*\)', text))
@@ -155,6 +185,25 @@ class ScriptInfo:
                     self.functions.append(name)     # one that a signal can call
                 if all(w == "*" or w in SHARED_TYPES for w in [*words, *(w for kind, _ in taken for w in kind)]):
                     self.prototypes[name] = f"{' '.join(before.split())} {name}({' '.join(inside.split()) or 'void'});"
+
+    def _export(self, kind, field, default):
+        path = self.path
+        if kind == "bool" and default not in ("true", "false"):
+            raise ProjectError(f"{path}: EXPORT(bool, {field}, {default}): true or false")
+        if kind == "Node*" and default != "NULL":
+            raise ProjectError(f"{path}: EXPORT(Node *, {field}, NULL): the node is chosen in the inspector")
+        if kind == "String":
+            try:
+                default = json.loads(default)
+            except ValueError:
+                default = None
+            if not isinstance(default, str):
+                raise ProjectError(f'{path}: EXPORT(String, {field}, ...): a text in quotes, as "HELLO"')
+        if kind == "ScenePath":
+            if not re.fullmatch(r'"[^"]*"', default):
+                raise ProjectError(f'{path}: EXPORT(ScenePath, {field}, {default}): a scene\'s path, as "scenes/main.scene"')
+            default = default[1:-1]
+        self.exports.append(dict(name=field, kind=EXPORT_KINDS[kind], text=default))
 
 
 FILE_PROPS = {name for props in nodes.TYPES.values() for name, p in props.items() if p["kind"] in ("image", "wav")}
@@ -352,7 +401,7 @@ class Project:
 def exports_moved(node, where):
     """The nodes given to scripts are paths from their scene's root: now that it is at where, from the one above."""
     for name, value in node.get("exports", {}).items():
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and value and not value.endswith(".scene"):       # a ScenePath is no node
             node["exports"][name] = join(where, value)
     for child in node.get("children", []):
         exports_moved(child, where)

@@ -18,11 +18,12 @@ from .bands import Bands
 from .build import disc_folder
 from .document import MAP_SIDE_MAX, Document
 from .audio import is_music
+from .editor_settings import EditorSettings, script_open
 from .icons import icon
 from .manager import project_title
 from .project import PROJECT_FILE, Project, ProjectError, join, plain_name, scene_renamed
 from .project_settings import ProjectSettings, qcolor
-from .scene_tree import SceneTree
+from .scene_tree import OPEN, SceneTree
 from .sprite_frames import SpriteFrames
 from .sounds import FILTER as SOUND_FILES, Player, fits as sound_fits
 from .tiles import Palette, PaletteView, pattern, stamp
@@ -720,6 +721,16 @@ def row(*parts):
     return made
 
 
+class FloatBox(QDoubleSpinBox):
+    """A float's: with the decimals it has, and no zeros after them."""
+    def __init__(self):
+        super().__init__(decimals=6)
+
+    def textFromValue(self, value):
+        text, point = super().textFromValue(value), self.locale().decimalPoint()
+        return text.rstrip("0").removesuffix(point) if point in text else text
+
+
 def column(bar, widget):
     """A widget with its bar over it."""
     made = QWidget()
@@ -764,7 +775,7 @@ class Window(QMainWindow):
         self.scripts = QListWidget()
         self.files = QTabWidget()
         self.files.addTab(self.scenes, "Scenes")
-        self.scripts.setToolTip("Double click: opens it in its own program")
+        self.scripts.setToolTip("Double click: opens it in the text editor chosen in Edit > Editor settings")
         self.scripts.itemDoubleClicked.connect(lambda item: self.file_open(item.text()))
         self.scripts.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scripts.customContextMenuRequested.connect(self.scripts_menu)
@@ -778,6 +789,8 @@ class Window(QMainWindow):
 
         self.tree = SceneTree()
         self.tree.dropped.connect(lambda *place: self.guard(lambda: self.node_dropped(*place)))
+        # Once the click has ended: another scene makes the tree again.
+        self.tree.opened.connect(lambda where: QTimer.singleShot(0, lambda: self.instance_open(where)))
         self.tree.currentItemChanged.connect(self.tree_selected)
         self.tree.itemChanged.connect(self.tree_renamed)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -868,6 +881,9 @@ class Window(QMainWindow):
                     "Before its sibling: drawn under it")
         down = action(edit, "down", "Move down", lambda: self.edit(lambda: self.document.move(1)), "Ctrl+Down",
                       "After its sibling: drawn over it")
+        edit.addSeparator()
+        action(edit, "settings", "Editor settings...", self.editor_settings_open, None,
+               "Of this computer, for every project: the text editor that opens the scripts")
 
         self.project_menu = menu("&Project")
         self.project_menu.aboutToShow.connect(self.project_menu_fill)
@@ -1088,6 +1104,12 @@ class Window(QMainWindow):
         menu.addSeparator()
         menu.addAction("Project manager", lambda: session.guard(session.manage, self))
 
+    def editor_settings_open(self):
+        dialog = EditorSettings(self)
+        if dialog.exec() == QDialog.Accepted:
+            dialog.save()
+        dialog.deleteLater()
+
     def settings_open(self):
         dialog = ProjectSettings(self.project, self)
         if dialog.exec() == QDialog.Accepted:
@@ -1128,7 +1150,10 @@ class Window(QMainWindow):
         self.assets.fill()
 
     def file_open(self, path):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.folder / path)))
+        if path in self.project.scripts:
+            self.guard(lambda: script_open(self.project.folder / path))
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.folder / path)))
 
     def scripts_menu(self, point):
         item = self.scripts.itemAt(point)
@@ -1261,6 +1286,8 @@ class Window(QMainWindow):
                 item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
             if "instance" in node:
                 item.setForeground(0, QColor("#e0a040"))
+                item.setIcon(OPEN, icon("scene"))
+                item.setToolTip(OPEN, f"Open {node['instance']}")
             for i, child in enumerate(node.get("children", [])):
                 add(child, where + (i,), item)
             if where == self.document.selected:
@@ -1269,6 +1296,10 @@ class Window(QMainWindow):
         add(self.document.scene["root"], (), self.tree)
         self.tree.expandAll()
         self.filling = False
+
+    def instance_open(self, where):
+        """The scene that a node is an instance of."""
+        self.open(self.document.node(where)["instance"])
 
     def tree_selected(self, item, _):
         if not self.filling and item is not None:
@@ -1285,6 +1316,10 @@ class Window(QMainWindow):
             return
         self.tree.setCurrentItem(item)
         menu = QMenu(self)
+        if "instance" in self.document.node():
+            menu.addAction(icon("scene"), "Open scene", lambda: self.instance_open(self.document.selected)).setToolTip(
+                self.document.node()["instance"])
+            menu.addSeparator()
         menu.addAction("Rename", self.node_rename_start)
         menu.addAction("Duplicate", lambda: self.guard(lambda: self.edit(self.document.duplicate)))
         menu.addAction("Copy", lambda: self.guard(self.node_copy))
@@ -1473,6 +1508,11 @@ class Window(QMainWindow):
         head = row(picture, QLabel(title), None)
         head.layout().setSpacing(8)
         form.addRow(head)
+        if "instance" in own:
+            button = self.fields["open_scene"] = QPushButton(icon("scene"), "Open scene")
+            button.setToolTip(f"{own['instance']}: what changes there, changes in all its instances")
+            button.clicked.connect(lambda: QTimer.singleShot(0, lambda: self.instance_open(self.document.selected)))
+            form.addRow(button)
         field = self.fields["name"] = QLineEdit(node["name"])
         field.setToolTip("What scripts and signals call this node")
         field.editingFinished.connect(self.name_commit)
@@ -1586,6 +1626,12 @@ class Window(QMainWindow):
             field.setSingleStep(schema.get("step", 1))
             field.setValue(value if kind == "int" else float(value))
             field.valueChanged.connect(lambda v: change(name, int(v) if v == int(v) else v))
+        elif kind == "float":
+            field = FloatBox()
+            field.setRange(-1e9, 1e9)
+            field.setSingleStep(.1)
+            field.setValue(float(value))
+            field.valueChanged.connect(lambda v: change(name, v))
         elif kind == "bool":
             field = QCheckBox(checked=value)
             field.toggled.connect(lambda v: change(name, v))
@@ -1662,8 +1708,8 @@ class Window(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         if script:
             button = QPushButton("Open script")
-            button.clicked.connect(lambda: QDesktopServices.openUrl(
-                QUrl.fromLocalFile(str(self.project.folder / script))))
+            button.setToolTip("In the text editor chosen in Edit > Editor settings")
+            button.clicked.connect(lambda: self.file_open(script))
             row.addWidget(button)
         elif "instance" not in own:
             button = QPushButton("New script")
@@ -1679,11 +1725,20 @@ class Window(QMainWindow):
             if export["kind"] == "scene":
                 form.addRow(export["name"], self.scene_choice(export["name"], value or export["text"]))
                 continue
+            if export["kind"] == "string":      # kept as {"text": ...}: a str alone is a node's path, or a scene's
+                value = value["text"] if isinstance(value, dict) else export["text"]
+                field = self.fields[f"export.{export['name']}"] = self.field(
+                    export["name"], {"kind": "string"}, value, lambda name, text: self.set_export(name, {"text": text}))
+                field.setToolTip(f"The script's own: {export['text']}")
+                form.addRow(export["name"], field)
+                continue
+            if isinstance(value, (dict, str)):  # the script had another type for it
+                value = None
             if value is None and export["kind"] == "bool":
                 value = export["text"] == "true"
             if value is None:
                 try:
-                    value = float(export["text"])
+                    value = float(export["text"].rstrip("fF"))
                 except ValueError:
                     value = 0       # an expression: the compiler knows it, the inspector doesn't
             value = int(value) if export["kind"] == "int" else bool(value) if export["kind"] == "bool" else value

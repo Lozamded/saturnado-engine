@@ -20,11 +20,12 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl 
 from PySide6.QtGui import (  # noqa: E402
     QColor, QImage, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent, QWheelEvent)
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
-from saturnadot_tools import audio, fit, icons, nodes, sounds  # noqa: E402
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QMenu, QMessageBox, QPushButton  # noqa: E402
+from saturnadot_tools import audio, editor_settings, fit, icons, nodes, sounds  # noqa: E402
 from saturnadot_tools.build import build  # noqa: E402
 from saturnadot_tools.compiler import Compiler  # noqa: E402
 from saturnadot_tools.editor import ResizeMap, Window  # noqa: E402
+from saturnadot_tools.editor_settings import EditorSettings  # noqa: E402
 from saturnadot_tools.manager import Manager, NewProject, ProjectList, Session  # noqa: E402
 from saturnadot_tools.project import Project, ProjectError, new_project  # noqa: E402
 from saturnadot_tools.project_settings import ProjectSettings  # noqa: E402
@@ -797,6 +798,49 @@ class Editor(unittest.TestCase):
         with self.assertRaisesRegex(ProjectError, "this scene already"):
             window.document.save_branch("all")
 
+    @unittest.skipIf(os.name == "nt", "the text editor here is a shell script")
+    def test_scripts_open_in_the_text_editor_chosen(self):
+        window, said = self.window, self.temporary / "said"
+        program = self.temporary / "my editor"
+        program.write_text(f'#!/bin/sh\nprintf "%s|" "$@" > "{said}.new"\nmv "{said}.new" "{said}"\n')
+        program.chmod(0o755)
+        script = str(window.project.folder / "scripts/player.c")
+
+        def opened():
+            for _ in range(300):
+                if said.exists():
+                    text = said.read_text()
+                    said.unlink()
+                    return text
+                QTest.qWait(10)
+
+        with mock.patch.dict(os.environ, {"SATURNADOT_CONFIG": str(self.temporary / "config")}), \
+                mock.patch("saturnadot_tools.editor_settings.QDesktopServices.openUrl") as desktop:
+            window.file_open("scripts/player.c")        # none chosen
+            self.assertEqual(desktop.call_args[0][0].toLocalFile(), script)
+            dialog = EditorSettings(window)
+            self.addCleanup(dialog.deleteLater)
+            save = dialog.buttons.button(QDialogButtonBox.Save)
+            self.assertEqual((dialog.chosen(), save.isEnabled()), ("", True))
+            for text in ("no-such-editor", "'open"):
+                dialog.text_editor.setCurrentText(text)
+                self.assertFalse(save.isEnabled(), text)
+            for text, options in ((str(program), ""), (f"'{program}' -r --line", "-r|--line|")):
+                dialog.text_editor.setCurrentText(text)
+                self.assertTrue(save.isEnabled(), text)
+                with mock.patch("saturnadot_tools.editor.EditorSettings", return_value=dialog), \
+                        mock.patch.object(dialog, "exec", return_value=QDialog.Accepted), \
+                        mock.patch.object(dialog, "deleteLater"):
+                    window.editor_settings_open()
+                window.open("scenes/player.scene")
+                next(b for b in window.inspector.findChildren(QPushButton) if b.text() == "Open script").click()
+                self.assertEqual(opened(), f"{options}{script}|")
+            self.assertEqual(desktop.call_count, 1)
+            self.assertEqual(EditorSettings(window).chosen(), text)     # from the disk
+            program.unlink()
+            with self.assertRaisesRegex(ProjectError, "Choose another text editor"):
+                editor_settings.script_open(script)
+
     def test_project_settings(self):
         window, project = self.window, self.window.project
         project.settings["bios"] = "kept.bin"
@@ -1126,6 +1170,106 @@ class Editor(unittest.TestCase):
         self.assertEqual(window.fields["export.next"].currentText(), "scenes/coin.scene")
         window.edit(window.document.undo)
         self.assertNotIn("next", window.document.node().get("exports", {}))
+
+    def test_a_scripts_basic_types_are_in_the_inspector(self):
+        script = self.folder / "scripts/player.c"
+        script.write_text(re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(int, n, 3); EXPORT(float, f, 0.0005f); EXPORT(bool, b, true); '
+                                 r'EXPORT(String, s, "HELLO");', script.read_text()))
+        window = self.window
+        window.project.reload_scripts()
+        window.open("scenes/player.scene")
+        n, f, b, s = (window.fields[f"export.{name}"] for name in "nfbs")
+        self.assertEqual((n.value(), f.value(), b.isChecked(), s.text()), (3, .0005, True, "HELLO"))
+        self.assertEqual(f.text(), f"0{f.locale().decimalPoint()}0005")
+        n.setValue(5)
+        f.setValue(-20)
+        self.assertEqual(f.text(), "-20")
+        b.setChecked(False)
+        s.setText("Sprite")                     # as one of its nodes
+        s.textEdited.emit("Sprite")
+        given = {"n": 5, "f": -20, "b": False, "s": {"text": "Sprite"}}
+        self.assertEqual(window.document.node()["exports"], given)
+        window.select((0,))
+        window.edit(lambda: window.document.rename("Body"))
+        window.select(())
+        self.assertEqual(window.document.node()["exports"], given)     # it isn't the node
+        self.assertEqual(window.fields["export.s"].text(), "Sprite")
+        window.save()
+        build(window.project, "host", lambda _: None)
+        window.fields["export.s"].textEdited.emit("")                  # no text is a text too
+        self.assertEqual(window.document.node()["exports"]["s"], {"text": ""})
+        script.write_text(script.read_text().replace("EXPORT(String, s, \"HELLO\")", "EXPORT(int, s, 4)"))
+        window.edit(lambda: None)
+        self.assertEqual(window.fields["export.s"].value(), 4)
+
+    def test_a_scripts_arrays_are_in_the_inspector(self):
+        script = self.folder / "scripts/player.c"
+        script.write_text(re.sub(r"(SCRIPT\(\w+\)\s*\{)", r'\1\n\tEXPORT(int, n[2], {3}); EXPORT(Node *, to[2], {NULL});',
+                                 script.read_text()))
+        window = self.window
+        window.project.reload_scripts()
+        window.open("scenes/player.scene")
+        self.assertEqual([window.fields[f"export.n[{i}]"].value() for i in range(2)], [3, 0])
+        window.fields["export.n[1]"].setValue(8)
+        to = window.fields["export.to[1]"]
+        to.setCurrentIndex(to.findData("Sprite"))
+        self.assertEqual(window.document.node()["exports"], {"n[1]": 8, "to[1]": "Sprite"})
+        window.select((window.document.node_paths().index("Sprite") - 1,))
+        window.edit(lambda: window.document.rename("Body"))
+        window.select(())
+        self.assertEqual(window.document.node()["exports"], {"n[1]": 8, "to[1]": "Body"})
+        window.save()
+        build(window.project, "host", lambda _: None)
+
+    def test_an_instances_scene_is_opened_from_it(self):
+        window = self.window
+        children = window.document.scene["root"]["children"]
+        number = next(i for i, c in enumerate(children) if "instance" in c)
+        scene = children[number]["instance"]
+        plain = next(i for i, c in enumerate(children) if "instance" not in c)
+
+        def button(i):
+            item = window.tree.topLevelItem(0).child(i)
+            window.tree.scrollToItem(item)
+            return item, window.tree.visualRect(window.tree.indexFromItem(item, 1)).center()
+
+        def by_tree():
+            click(window.tree.viewport(), button(number)[1])
+
+        def by_inspector():
+            window.select((number,))
+            window.fields["open_scene"].click()
+
+        def by_menu():
+            shown = []
+
+            class Menu(QMenu):
+                def exec(self, *_):
+                    shown.extend(self.actions())
+            with mock.patch("saturnadot_tools.editor.QMenu", Menu):
+                window.tree_menu(button(number)[1])
+            next(action for action in shown if action.text() == "Open scene").trigger()
+        for way in (by_tree, by_inspector, by_menu):
+            way()
+            self.app.processEvents()
+            self.assertEqual(window.document.path, scene, way.__name__)
+            self.assertNotIn("open_scene", window.fields)
+            window.open("scenes/level.scene")
+            self.app.processEvents()
+        # A node that is no instance has no button, and there is nothing to write there.
+        item, point = button(plain)
+        self.assertTrue(item.icon(1).isNull())
+        click(window.tree.viewport(), point)
+        QTest.mouseDClick(window.tree.viewport(), Qt.LeftButton, pos=point)
+        self.app.processEvents()
+        self.assertEqual(window.document.path, "scenes/level.scene")
+        self.assertNotEqual(window.tree.state(), QAbstractItemView.EditingState)
+        # With changes not saved it asks, and Cancel stays.
+        window.edit(lambda: window.document.add_type("Node2D"))
+        with mock.patch("saturnadot_tools.editor.QMessageBox.question", return_value=QMessageBox.Cancel) as asked:
+            by_tree()
+            self.app.processEvents()
+        self.assertEqual((asked.call_count, window.document.path), (1, "scenes/level.scene"))
 
     def test_a_rename_never_overwrites(self):
         before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}

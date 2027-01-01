@@ -28,6 +28,7 @@
 typedef int32_t fx;
 #define FX(n)			((fx)((n) * 65536.0))
 static inline fx fx_from_int(int n) { return (fx)((uint32_t)n << 16); }
+static inline fx fx_from_float(float n) { return (fx)(n * 65536.0f); }	/* slow, as all of float: once, in _ready */
 static inline int fx_to_int(fx v) { return v >> 16; }		/* rounds down */
 static inline fx fx_mul(fx a, fx b) { return (fx)(((int64_t)a * b) >> 16); }
 
@@ -64,7 +65,9 @@ typedef void (*SignalFn)(Node *self, Node *other);
  *
  *	SCRIPT(Player)
  *	{
- *		EXPORT(fx, speed, 2);		// in the inspector; int, fx or bool
+ *		EXPORT(fx, speed, 2);		// in the inspector; int, fx, bool, or float, which is slow: see fx_from_float
+ *		EXPORT(String, title, "HELLO");	// a text, to read and not to write on
+ *		EXPORT(int, waves[3], {5, 8, 12});	// an array, of any of these types
  *		EXPORT(Node *, target, NULL);	// a node of the scene, chosen there; NULL again once it is freed
  *		EXPORT(ScenePath, next, "scenes/main.scene");	// a scene's path, chosen there, for change_scene_to_file
  *		int lives;			// starts at 0
@@ -77,7 +80,7 @@ typedef void (*SignalFn)(Node *self, Node *other);
  * and declares each script's functions that aren't static to the other scripts.
  */
 #define SCRIPT(T)			typedef struct T T; struct T
-#define EXPORT(type, name, value)	type name
+#define EXPORT(type, name, ...)	type name	/* the rest is its value: an array's has commas */
 
 /* Of the function's own self. */
 #define $(path)			node_at(self, path)	/* a node that must be there: $("Sprite"), $("../Door") */
@@ -85,15 +88,22 @@ typedef void (*SignalFn)(Node *self, Node *other);
 #define emit(signal)		signal_emit(self, signal, self)
 
 /* What the build writes for each script. */
-typedef enum ExportKind { EXPORT_NUMBER, EXPORT_BOOL, EXPORT_NODE, EXPORT_SCENE } ExportKind;
+typedef enum ExportKind { EXPORT_NUMBER, EXPORT_BOOL, EXPORT_NODE, EXPORT_SCENE, EXPORT_FLOAT, EXPORT_STRING } ExportKind;
 
+typedef const char *String;
 typedef const char *ScenePath;	/* a scene's path, as the editor shows it: "scenes/main.scene" */
+
+typedef union ExportData {
+	int32_t number;			/* an int, an fx or a bool; a node's in its scene, or a scene's in the project */
+	float real;
+	String text;
+} ExportData;
 
 typedef struct Export {
 	const char *name;
 	uint16_t offset;
 	uint8_t kind;
-	int32_t value;			/* the default; a node's is NULL, and a scene's its number in the project */
+	ExportData value;		/* the default; a node's is NULL */
 } Export;
 
 typedef struct Script {
@@ -192,7 +202,7 @@ typedef struct ShapeDef { int16_t x, y, width, height; uint8_t layer, mask; } Sh
 typedef struct TimerDef { uint16_t frames; bool one_shot, autostart; } TimerDef;
 typedef struct AudioDef { uint16_t sound; uint8_t volume; bool loop, autoplay; uint8_t track; } AudioDef;	/* track: the disc's, for music; 0 for a sound */
 
-typedef struct ExportValue { uint8_t index; int32_t value; } ExportValue;	/* a node's value is its number in the scene */
+typedef struct ExportValue { uint8_t index; ExportData value; } ExportValue;
 
 typedef struct NodeDef {
 	const char *name;

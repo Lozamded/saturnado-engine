@@ -28,6 +28,11 @@ def clear_y(folder):
     return int(re.search(r"clear_y, (\d+)", (folder / "game/scripts/hud.c").read_text())[1])
 
 
+def title_wait():
+    """The frames that Turtlo's title waits after START, for its sound: its script says it."""
+    return int(re.search(r"wait_frames, (\d+)", (ROOT / "demos/turtlo/scripts/press_start.c").read_text())[1])
+
+
 def run_right(jumps):
     """Start at the title, then right all along, with a 24-frame jump at each of these frames."""
     lines = ["5 1 START", "8 1 -", "20 1 RIGHT"]
@@ -60,7 +65,7 @@ class Demo(unittest.TestCase):
         frames = "\n".join(build.simulate(program, 130, "10 1 A\n12 1 X\n")).split("endFrame")[:130]
         shown = ["Press Start" in frame for frame in frames]
         self.assertEqual((sum(a != b for a, b in zip(shown, shown[1:])), shown[-1]), (4, True))
-        title = 3       # frames, and then the level
+        title = 3 + title_wait()        # frames, and then the level
         lines = build.simulate(program, 260 + title, "\n".join(("2 1 START", *(f"{frame + title} 1 {keys}" for frame, keys in (
             (0, "X"), (5, "B"), (8, "X"), (40, "UP+B"), (43, "X"), (80, "A"), (95, "B"), (98, "X"), (140, "A"),
             (160, "DOWN+B"), (163, "X"), (210, "DOWN"))), "")))
@@ -116,7 +121,8 @@ class Demo(unittest.TestCase):
 
         def play(frames):
             program = build.build(Project(folder / "game"), "host", quiet)
-            return "\n".join(build.simulate(program, frames, "2 1 START\n5 1 LEFT\n")).split("endFrame")
+            lines = build.simulate(program, frames + title_wait(), "2 1 START\n5 1 LEFT\n")
+            return "\n".join(lines).split("endFrame")[title_wait():]
 
         # The wall at the level's left edge stops him.
         walking = [re.findall(r"drawSpriteFrame \d+ [1-4] (-?\d+) 136 1\n", text) for text in play(150)]
@@ -160,10 +166,10 @@ class Demo(unittest.TestCase):
             if bear:
                 bears[0].update(instance="scenes/bear.scene", props={"x": bear(goal), "y": 190})
             path.write_text(scene_text(scene))
-            text = "\n".join(build.simulate(build.build(Project(folder / "game"), "host", quiet), frames, inputs))
-            shown = [bool(re.search(rf"drawSpriteFrame \d+ 0 {left} -?\d+ 0\n", part)) for part in text.split("endFrame")]
-            title = ["Press Start" in part for part in text.split("endFrame")]
-            return shown, title, text.split("endFrame")
+            lines = build.simulate(build.build(Project(folder / "game"), "host", quiet), frames + title_wait(), inputs)
+            parts = "\n".join(lines).split("endFrame")[title_wait():]
+            shown = [bool(re.search(rf"drawSpriteFrame \d+ 0 {left} -?\d+ 0\n", part)) for part in parts]
+            return shown, ["Press Start" in part for part in parts], parts
 
         shown, title, frames = play(500, "2 1 START\n5 1 RIGHT\n", lambda goal: goal - 60)
         first = shown.index(True)
@@ -641,18 +647,21 @@ void _process(Node *self)
 
     def test_turtlo_has_music_at_the_title(self):
         program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
-        lines = build.simulate(program, 60, "30 1 START\n33 1 -\n")
+        lines = build.simulate(program, 60 + title_wait(), "30 1 START\n33 1 -\n")
         music = [line for line in lines if "Track" in line]
         self.assertRegex(music[0], r"playTrack \d+ volume \d+ loop")
         self.assertEqual(music[1], "stopTrack")         # what the level plays is its own
 
     def test_turtlo_is_heard(self):
-        """A jump, an attack that hits nothing, and one that hits a bear: one sound, though they touch for several frames."""
+        """START, a jump, an attack that hits nothing, and one that hits a bear: one sound, though they touch for several frames."""
         program = build.build(Project(ROOT / "demos/turtlo"), "host", quiet)
         keys = [(2, "START"), (5, "RIGHT"), (60, "RIGHT+A"), (70, "RIGHT"), (110, "RIGHT+B"), (113, "RIGHT"), (136, "RIGHT+B"),
                 (139, "RIGHT"), (170, "X")]
-        lines = build.simulate(program, 200, "".join(f"{frame} 1 {held}\n" for frame, held in keys))
-        self.assertEqual(self.sounds(lines, ROOT / "demos/turtlo/assets/sounds"), ["jump", "attack", "attack", "attack_hit"])
+        wait = title_wait()
+        lines = build.simulate(program, 200 + wait, "".join(
+            f"{frame + (wait if held != 'START' else 0)} 1 {held}\n" for frame, held in keys))
+        self.assertEqual(self.sounds(lines, ROOT / "demos/turtlo/assets/sounds"),
+                         ["sfx_-_success", "Jump", "attack", "attack", "attack_hit"])
 
     def test_signal_from_a_timer_blinks_the_text(self):
         lines = self.play(70)
@@ -705,7 +714,7 @@ class Compile(unittest.TestCase):
             self.compile()
 
     def test_exports_override_the_script(self):
-        self.assertIn("{ 0, 49152 }", self.compile())    # Crab3's speed, 0.75
+        self.assertIn("{ 0, { 49152 } }", self.compile())    # Crab3's speed, 0.75
 
     def test_a_scene_is_chosen_by_its_path(self):
         script = self.folder / "scripts/title.c"
@@ -823,6 +832,79 @@ void _exit_tree(Node *self) { other_help(self, 1); }
         for frame, text in ((1, "CALLS 1"), (2, "CALLS 1"), (3, "CALLS 2"), (5, "CALLS 3"), (9, "CALLS 3")):
             self.assertIn(text, shown[frame])
 
+    BASIC = r"""
+SCRIPT(Main) {
+	EXPORT(int, n, -3); EXPORT(float, f, 1.5f / 2); EXPORT(float, g, 2); EXPORT(bool, b, true);
+	EXPORT(String, s, "a (b); \"c\" // d"); EXPORT(String, t, "");
+};
+void _ready(Node *self)
+{
+	label_set_text($("Hello"), "%d %d %d %d %s|%s|", me->n, (int)fx_from_float(me->f), (int)(me->g * 100), me->b, me->s, me->t);
+}
+"""
+
+    def test_the_basic_types_are_exported(self):
+        self.assertIn(json.dumps("-3 49152 200 1 ") [:-1], self.play(self.BASIC)[0])
+        self.assertIn("a (b); ", self.play(self.BASIC)[0])
+        path = self.folder / "scenes/main.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["exports"] = {"n": 7, "f": -0.25, "g": 1e-7, "b": False, "s": {"text": "Hello"}, "t": {"text": "x.scene"}}
+        path.write_text(json.dumps(scene))
+        self.assertIn('"7 -16384 0 0 Hello|x.scene|"', self.play(self.BASIC)[0])
+        log = []                                # and the Saturn's compiler takes them too
+        build.build(Project(self.folder), "saturn", log.append)
+        self.assertFalse([line for line in log if "warning" in line], log)
+        # Inside an instance, a text isn't taken for a node's path, nor a scene's path.
+        scene["root"]["exports"]["next"] = "scenes/main.scene"
+        path.write_text(json.dumps(scene))
+        (self.folder / "scenes/outer.scene").write_text(json.dumps({"root": {"name": "Outer", "type": "Node2D", "children": [
+            {"name": "Level", "instance": "scenes/main.scene"}]}}))
+        root, _ = Project(self.folder).expand("scenes/outer.scene")
+        self.assertEqual(root["children"][0]["exports"], scene["root"]["exports"])
+        scene["root"]["exports"] = {"s": "Hello"}
+        path.write_text(json.dumps(scene))
+        with self.assertRaisesRegex(ProjectError, "another type for it now"):
+            self.play(self.BASIC)
+
+    ARRAYS = r"""
+#define WAVES 3
+SCRIPT(Main) {
+	EXPORT(int, n[WAVES], {5, -(2 + 1)}); EXPORT(fx, x[2], {0.5, 2}); EXPORT(float, f[1], {1.5});
+	EXPORT(bool, b[2], { true, }); EXPORT(String, s[2], {"a, b", "}"}); EXPORT(Node *, to[2], {NULL});
+	EXPORT(ScenePath, next[1], {"scenes/main.scene"}); int after;
+};
+void _ready(Node *self)
+{
+	me->after = 9;
+	label_set_text($("Hello"), "%d %d %d %d %d %d %d%d %s|%s %d%d %c %d", me->n[0], me->n[1], me->n[2], (int)me->x[0], fx_to_int(me->x[1]),
+		(int)(me->f[0] * 2), me->b[0], me->b[1], me->s[0], me->s[1], me->to[0] != NULL, me->to[1] == $("Hello"), me->next[0][7], me->after);
+}
+"""
+
+    def test_arrays_are_exported(self):
+        self.assertIn('"5 -3 0 32768 2 3 10 a, b|} 00 m 9"', self.play(self.ARRAYS)[0])
+        path = self.folder / "scenes/main.scene"
+        scene = json.loads(path.read_text())
+        scene["root"]["exports"] = {"n[2]": 7, "x[0]": 0.25, "b[1]": True, "s[1]": {"text": "c"}, "to[1]": "Hello"}
+        path.write_text(json.dumps(scene))
+        self.assertIn('"5 -3 7 16384 2 3 11 a, b|c 01 m 9"', self.play(self.ARRAYS)[0])
+        log = []
+        build.build(Project(self.folder), "saturn", log.append)
+        self.assertFalse([line for line in log if "warning" in line], log)
+        # Shorter now: what the scene has for the rest is left out, and it says so.
+        script = self.folder / "scripts/main.c"
+        script.write_text('#include "project.h"\n' + self.ARRAYS.replace("WAVES 3", "WAVES 2").replace("me->n[2]", "0"))
+        log = []
+        build.build(Project(self.folder), "host", log.append)
+        self.assertTrue(any("shorter array now: n[2] is left out" in line for line in log), log)
+
+    def test_a_float_given_to_an_fx_is_warned_of(self):
+        (self.folder / "scripts/main.c").write_text(
+            '#include "project.h"\nSCRIPT(Main) { EXPORT(float, f, 1.5); };\nvoid _process(Node *self) { self->x += me->f; }\n')
+        log = []
+        build.build(Project(self.folder), "host", log.append)
+        self.assertTrue(any("warning" in line and "float" in line for line in log), log)
+
     def test_a_body_changes_its_shape(self):
         """It is stuck under a ceiling until it is lower; an area over its head loses it too."""
         box = lambda name, kind, y, h, **more: {"name": name, "type": kind, "props": {
@@ -935,7 +1017,13 @@ void _process(Node *self)
         for text, message in (
                 ("SCRIPT(Main) { };\nvoid _proces(Node *self) { }", "_proces: the engine calls"),
                 ("SCRIPT(Main) { };\nvoid _process(void) { }", r"_process is void _process\(Node \*self\)"),
-                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int, an fx, a bool, a Node"),
+                ("SCRIPT(Main) { EXPORT(char, c, 1); };", "an int, a float, an fx, a bool, a String, a Node"),
+                ("SCRIPT(Main) { EXPORT(String, s, HELLO); };", "a text in quotes"),
+                ("SCRIPT(Main) { EXPORT(int, a[2], {1, 2, 3}); };", "up to 2 values"),
+                ("SCRIPT(Main) { EXPORT(int, a[2], 1); };", "up to 2 values"),
+                ("SCRIPT(Main) { EXPORT(int, a[N], {1}); };", "its size is a number"),
+                ("SCRIPT(Main) { EXPORT(bool, a[2], {true, 1}); };", r"a\[1\], 1\): true or false"),
+                ("SCRIPT(Main) { EXPORT(ScenePath, a[2], {\"scenes/main.scene\"}); };", "needs its 2 scenes"),
                 ("SCRIPT(Main) { EXPORT(Node *, target, self); };", "chosen in the inspector"),
                 ("SCRIPT(Main) { EXPORT(bool, on, 1); };", "true or false"),
                 ("typedef struct M { int a; } M;\nSCRIPT(M, .ready = x);", "the old way"),

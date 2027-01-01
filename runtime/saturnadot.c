@@ -383,16 +383,20 @@ _export_node(const Node *node, const Export *export)
 }
 
 static void
-_export_set(Node *node, const Export *export, int32_t value)
+_export_set(Node *node, const Export *export, ExportData value)
 {
 	char * const field = (char *)node->state + export->offset;
 
 	if (export->kind == EXPORT_NUMBER) {
-		memcpy(field, &value, sizeof(value));
+		memcpy(field, &value.number, sizeof(value.number));
 	} else if (export->kind == EXPORT_BOOL) {
-		*(bool *)field = (value != 0);
+		*(bool *)field = (value.number != 0);
 	} else if (export->kind == EXPORT_SCENE) {
-		*(ScenePath *)field = _project->scenes[value].path;
+		*(ScenePath *)field = _project->scenes[value.number].path;
+	} else if (export->kind == EXPORT_FLOAT) {
+		*(float *)field = value.real;
+	} else if (export->kind == EXPORT_STRING) {
+		*(String *)field = value.text;
 	}
 	/* A node: NULL, as calloc left it, until _instantiate has them all. */
 }
@@ -733,7 +737,7 @@ _instantiate(const PackedScene *scene, Node *parent)
 			const Export * const export = &def->script->exports[def->exports[j].index];
 
 			if (export->kind == EXPORT_NODE) {
-				*_export_node(made[i], export) = made[def->exports[j].value];
+				*_export_node(made[i], export) = made[def->exports[j].value.number];
 			}
 		}
 	}

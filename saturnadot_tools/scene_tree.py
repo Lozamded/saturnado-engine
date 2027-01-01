@@ -1,6 +1,6 @@
 """The scene tree's widget: a QTreeWidget whose nodes are dragged to another place in it."""
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QAbstractItemView, QTreeWidget
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget
 
 
 def path(item):
@@ -8,14 +8,34 @@ def path(item):
     return tuple(item.data(0, Qt.UserRole))
 
 
+OPEN = 1        # the column of the button that opens an instance's scene
+
+
 class SceneTree(QTreeWidget):
     """It only says what was dropped where: the document moves the node, and the tree is made again from it."""
     dropped = Signal(tuple, tuple, int)         # the node, its new parent, and its number among the children there
+    opened = Signal(tuple)                      # the node whose button was clicked
 
     def __init__(self):
         super().__init__()
+        self.setColumnCount(2)
         self.setHeaderHidden(True)
+        header = self.header()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(16)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(OPEN, QHeaderView.Fixed)
+        header.resizeSection(OPEN, 26)
+        self.itemClicked.connect(self.clicked_at)
         self.setDragDropMode(QAbstractItemView.InternalMove)
+
+    def clicked_at(self, item, column):
+        if column == OPEN and not item.icon(OPEN).isNull():
+            self.opened.emit(path(item))
+
+    def edit(self, index, trigger, event):
+        """Only the name is written here."""
+        return index.column() != OPEN and super().edit(index, trigger, event)
 
     def place(self, item, where):
         """The parent and the number for a drop there, or None if the node dragged can't go there."""

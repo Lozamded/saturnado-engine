@@ -4,13 +4,29 @@
 SCRIPT(PressStart)
 {
 	EXPORT(ScenePath, next_scene, "scenes/level1.scene");	/* chosen in the inspector */
+	EXPORT(Node *, sound, NULL);	/* an AudioPlayer, chosen in the inspector; with none, the game begins at once */
+	EXPORT(int, wait_frames, 84);	/* how long the sound has, before the scene changes and stops it: 60 a second */
+	bool starting;			/* START was pressed: it isn't taken twice */
 };
+
+static void
+_begin(Node *self)
+{
+	change_scene_to_file(me->next_scene);
+}
 
 void
 _process(Node *self)
 {
-	if (is_action_just_pressed(ACTION_START)) {
-		change_scene_to_file(me->next_scene);
+	if (me->starting || !is_action_just_pressed(ACTION_START)) {
+		return;
+	}
+	me->starting = true;
+	if (me->sound != NULL) {
+		audio_play(me->sound);
+		after(self, me->wait_frames, _begin);
+	} else {
+		_begin(self);
 	}
 }
 

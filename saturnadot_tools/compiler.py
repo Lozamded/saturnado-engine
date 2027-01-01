@@ -422,25 +422,30 @@ class Compiler:
             script = f"&script_{info.name}"
             names = [e["name"] for e in info.exports]
             for name, value in node.get("exports", {}).items():
+                if name not in names and name.endswith("]") and f"{name.split('[')[0]}[0]" in names:
+                    self.warnings.append(f"{where}: {node['script']} has a shorter array now: {name} is left out")
+                    continue
                 if name not in names:
                     raise ProjectError(f"{where}: {node['script']} doesn't export {name!r}")
                 i = names.index(name)
                 of = info.exports[i]["kind"]
-                if (of in ("node", "scene")) != isinstance(value, str) or (
+                if (of in ("node", "scene")) != isinstance(value, str) or (of == "string") != isinstance(value, dict) or (
                         value and of != "bool" and isinstance(value, str) and (of == "scene") != value.endswith(".scene")):
                     raise ProjectError(f"{where}: {name} is {value!r}, and {node['script']} has another type for it now: "
                                        "choose it again")
                 if value == "":
                     continue                    # no node
                 if of == "scene":
-                    exports.append(f"{{ {i}, {self.scene_number(value, f'{where}: {name}')} }}")
+                    exports.append(f"{{ {i}, {{ {self.scene_number(value, f'{where}: {name}')} }} }}")
                     continue
                 if isinstance(value, str):      # its number, once they all have one
                     mark = f"@{len(self.given)}@"
                     self.given.append((len(tables), mark, where, name, value))
-                    exports.append(f"{{ {i}, {mark} }}")
+                    exports.append(f"{{ {i}, {{ {mark} }} }}")
                     continue
-                exports.append(f"{{ {i}, {fixed(value) if info.exports[i]['kind'] == 'fixed' else int(value)} }}")
+                value = (f".text = {c_string(value['text'])}" if of == "string" else f".real = {float(value)!r}f" if of == "float"
+                         else fixed(value) if of == "fixed" else int(value))
+                exports.append(f"{{ {i}, {{ {value} }} }}")
         if exports:
             tables.append(f"static const ExportValue {ident}_exports[] = {{ {', '.join(exports)} }};")
         return (f"{{ {c_string(node['name'])}, {parent}, {nodes.C_TYPES[kind]}, {flag('visible')}, {get('z_index')}, "
@@ -563,7 +568,9 @@ class Compiler:
         """The file that is compiled for a script: it, between what its macros need and its table."""
         name = info.name
         lines = [f"/* Written by Saturnadot for {path}: don't edit. */", '#include "project.h"',
-                 '#pragma GCC diagnostic ignored "-Wunused-parameter"', "", "/* The other scripts' functions. */"]
+                 '#pragma GCC diagnostic ignored "-Wunused-parameter"',
+                 '#pragma GCC diagnostic warning "-Wfloat-conversion"',     # a float given to an fx would be another number
+                 "", "/* The other scripts' functions. */"]
         lines += [prototype for other in self.project.scripts.values() if other is not info
                   for function, prototype in other.prototypes.items() if function not in info.defined]
         lines += ["", f"#define me ((struct {name} *)self->state)"]
@@ -572,12 +579,14 @@ class Compiler:
         if info.exports:
             lines.append(f"static const Export {name}_exports[] = {{")
             for e in info.exports:
-                value = {"fixed": f"FX({e['text']})", "node": "0"}.get(e["kind"], f"({e['text']})")
+                value = {"fixed": f"FX({e['text']})", "node": "0", "float": f".real = ({e['text']})",
+                         "string": f".text = {c_string(e['text'])}"}.get(e["kind"], f"({e['text']})")
                 if e["kind"] == "scene":
                     value = self.scene_number(e["text"], f"{path}: {e['name']}")
-                kind = {"bool": "EXPORT_BOOL", "node": "EXPORT_NODE", "scene": "EXPORT_SCENE"}.get(e["kind"], "EXPORT_NUMBER")
-                lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {kind}, {value} }},")
-            lines += ["\t{ NULL, 0, 0, 0 }", "};"]
+                kind = {"bool": "EXPORT_BOOL", "node": "EXPORT_NODE", "scene": "EXPORT_SCENE", "float": "EXPORT_FLOAT",
+                        "string": "EXPORT_STRING"}.get(e["kind"], "EXPORT_NUMBER")
+                lines.append(f"\t{{ \"{e['name']}\", offsetof(struct {name}, {e['name']}), {kind}, {{ {value} }} }},")
+            lines += ["\t{ NULL, 0, 0, { 0 } }", "};"]
         ready, process, leave = (c if c in info.callbacks else "NULL" for c in CALLBACKS)
         lines += [f"const Script script_{name} = {{", f"\t.name = \"{name}\", .state_size = sizeof(struct {name}),",
                   f"\t.ready = {ready}, .process = {process}, .exit = {leave},",
